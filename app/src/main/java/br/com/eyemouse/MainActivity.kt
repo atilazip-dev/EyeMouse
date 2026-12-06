@@ -1,0 +1,56 @@
+package br.com.eyemouse
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup
+import android.widget.*
+import androidx.core.content.ContextCompat
+
+class MainActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var mode: Spinner
+    private lateinit var delay: Spinner
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad=(24*resources.displayMetrics.density).toInt()
+        val layout=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(pad,pad*2,pad,pad) }
+        fun text(s:String,size:Float)=TextView(this).apply {text=s;textSize=size;setPadding(0,8,0,16)}
+        fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
+        layout.addView(text("EyeMouse",32f))
+        layout.addView(text("Controle do Android pelo olhar • Protótipo 0.3",18f))
+        layout.addView(text("A câmera frontal estima seu olhar. Nenhuma imagem é armazenada pelo aplicativo. Mantenha o aparelho imóvel, em pé, e o rosto iluminado. A calibração exibe nove alvos de calibração e quatro de verificação. Olhe para cada um sem mover a cabeça.",16f))
+        status=text("",16f);layout.addView(status)
+        layout.addView(button("1. Ativar acessibilidade") {startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))})
+        layout.addView(text("Modo de controle",16f))
+        mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Somente cursor (seguro)","Clique por fixação","Clique por fechamento voluntário dos olhos","Rolagem por olhar"))};layout.addView(mode)
+        layout.addView(text("Tempo para clique por fixação",16f))
+        delay=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("1 segundo","1,5 segundo","2 segundos"))};layout.addView(delay)
+        layout.addView(text("Piscada: fixe o olhar, feche os dois olhos por meio segundo e reabra sem mudar o alvo. Rolagem: fixe o olhar no centro da borda superior ou inferior e volte ao centro para repetir. Modos experimentais.",14f))
+        layout.addView(button("2. Iniciar / recalibrar") {begin()})
+        layout.addView(button("Abrir área segura de testes") {startActivity(Intent(this,PracticeActivity::class.java))})
+        layout.addView(button("Parar câmera e cursor") {stopService(Intent(this,TrackingService::class.java));status.text="Parado."})
+        layout.addView(text("Comece com os cliques desligados para testar a precisão. Para interromper, use a notificação ou bloqueie a tela. A câmera pode ficar indisponível quando outro aplicativo a utiliza.",14f))
+        setContentView(ScrollView(this).apply{addView(layout,ViewGroup.LayoutParams(-1,-2))})
+    }
+    override fun onResume(){super.onResume();status.text=if(EyeAccessibility.current!=null)"Acessibilidade conectada." else "Ative o serviço EyeMouse nas configurações."}
+    private fun begin(){
+        if(EyeAccessibility.current==null){status.text="Ative a acessibilidade primeiro.";return}
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),10);return}
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11);return}
+        startTracking()
+    }
+    private fun startTracking(){
+        try {ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).putExtra("mode",ControlMode.values()[mode.selectedItemPosition.coerceIn(0,3)].name).putExtra("dwellMs",listOf(1000L,1500L,2000L)[delay.selectedItemPosition.coerceIn(0,2)]));status.text="Iniciando calibração. Olhe para os alvos."}
+        catch(e:Exception){status.text="Falha ao iniciar: ${e.message}"}
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED){if(requestCode==10)begin() else if(requestCode==11)startTracking()}
+        else status.text="Permissão necessária para iniciar com segurança. Conceda-a e tente novamente."
+    }
+}

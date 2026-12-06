@@ -1,0 +1,39 @@
+app/src/test/java/br/com/eyemouse/EngineTest.kt:19:13: warning: name shadowed: count
+        var count=0;for(t in 4100L..5500L step 100)if(d.update(P(.85,.85),t,true)!!.click)count++
+            ^
+PASS affine mapping recovers synthetic coordinates
+PASS reject constant gaze
+PASS reject nonfinite input
+PASS dwell fires once, after 1 s, requires movement to rearm
+PASS disabled clicks never fire
+PASS tracking gaps reset dwell
+PASS cursor clamps to display
+PASS missing and closed eye landmarks rejected
+PASS tracking reset preserves anti-repeat guard
+PASS nine training targets alone cannot activate control
+PASS independent targets pass for consistent synthetic gaze
+PASS bad holdout prevents activation
+PASS constant gaze rejected without target overflow
+PASS pose guard accepts small changes and rejects translation scale roll yaw proxy
+PASS calibration rejects pose movement and starts sampling again
+PASS unstable gaze does not advance calibration
+PASS tracking interruption restarts target timer
+PASS cursor mode never dispatches actions
+PASS natural blink cannot click
+PASS intentional closure clicks only after stable reopening
+PASS blink requires stable gaze before closing
+PASS overlong closure never clicks
+PASS missing frame cancels blink candidate
+PASS blink target change cancels click
+PASS tracking timestamp gap cancels blink
+PASS blink cooldown prevents rapid repetition
+PASS scroll requires edge fixation and center rearm
+PASS scroll never clicks and side edge does not scroll
+PASS scroll tracking loss cancels progress and preserves latch
+PASS custom dwell duration
+PASS invalid pose cancels pending command
+PASS extreme extrapolation never triggers edge gestures
+PASS short bilateral transition preserves valid blink
+PASS long ambiguous transition cancels blink
+PASS scroll center rearm requires sustained return
+35 tests passed
