@@ -7,9 +7,9 @@ enum class EyeState { OPEN, CLOSED, TRANSITION, UNKNOWN }
 data class ControlOutput(val point:P?, val progress:Double=0.0, val command:Command=Command.NONE)
 
 /** Conservative bilateral closure followed by stable reopening; never click on a missing frame. */
-class GestureEngine(private val mode:ControlMode, dwellMs:Long=1000) {
+class GestureEngine(private val mode:ControlMode, dwellMs:Long=1000, stability:StabilityProfile=StabilityProfile.STABLE) {
     private val dwell=DwellEngine(dwellMs)
-    private val cursor=AdaptiveCursor()
+    private val cursor=AdaptiveCursor(stability)
     private var last:Long?=null
     private var stable:P?=null
     private var stableSince=0L

@@ -130,19 +130,41 @@ class Calibration private constructor(
 }
 
 /** Time-based adaptive low-pass filter; used only in cursor mode in this release. */
-class AdaptiveCursor {
+enum class StabilityProfile(val lock:Double,val release:Double){
+    STABLE(.025,.050), BALANCED(.015,.032), RESPONSIVE(.008,.018)
+}
+
+/** Median-of-three, hysteresis and time-based smoothing. Only for pointer output. */
+class AdaptiveCursor(private val profile:StabilityProfile=StabilityProfile.STABLE) {
     private var previous:P?=null
     private var time:Long?=null
-    fun reset(){previous=null;time=null}
+    private val history=ArrayDeque<P>()
+    private var moving=false
+    private var pending:P?=null
+    fun reset(){previous=null;time=null;history.clear();moving=false;pending=null}
     fun update(raw:P,now:Long):P {
+        require(raw.finite())
         val p=raw.clamp();val old=previous;val last=time
-        val output=if(old==null || last==null || now<=last || now-last>250) p else {
-            val distance=p.distance(old)
-            val tau=if(distance<.035) .32 else if(distance<.12) .15 else .055
-            val alpha=1.0-exp(-(now-last)/1000.0/tau)
-            old*(1-alpha)+p*alpha
+        if(old==null || last==null || now<=last || now-last>250){
+            reset();repeat(3){history.addLast(p)};previous=p;time=now;return p
         }
-        previous=output;time=now;return output
+        history.removeFirst();history.addLast(p)
+        val target=P(history.map{it.x}.sorted()[1],history.map{it.y}.sorted()[1])
+        val distance=target.distance(old)
+        time=now
+        if(!moving){
+            if(distance<profile.release){pending=null;return old}
+            val candidate=pending
+            pending=target
+            if(candidate==null || candidate.distance(target)>profile.release)return old
+            moving=true;pending=null
+        }
+        if(distance<=profile.lock){moving=false;return old}
+        val tau=if(distance>.12) .09 else .16
+        val alpha=1.0-exp(-(now-last)/1000.0/tau)
+        val output=old*(1-alpha)+target*alpha
+        previous=output
+        return output
     }
 }
 

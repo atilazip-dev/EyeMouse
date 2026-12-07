@@ -16,3 +16,6 @@ USB e Bluetooth Classic são obrigatórios; Wi-Fi é opcional. Transporte Blueto
 
 ## 0.6.1 — modo mouse minimalista
 Desenvolvedor identificado: Átila Haber. Requisito: ponteiro sem sobreposição no Windows, cliques esquerdo/direito opcionais por fixação; padrão sem cliques para evitar conflito com softwares assistivos. USB e Bluetooth preservados. CI e validação física pendentes neste registro. Roteiro em ROADMAP.md.
+
+## 0.6.2 — estabilização do ponteiro
+Átila Haber — desenvolvedor. Relato físico: baixa precisão e tremor intenso. Novo filtro de mediana de três amostras, histerese e suavização temporal; três perfis de estabilidade. Android: somente cursor; Windows: ponteiro em todos os modos, com validação de clique ainda independente da suavização. Não altera calibração nem corrige pose 3D. Testes sintéticos de ruído, pico isolado, deslocamento sustentado e reinício. CI e medição física pendentes. Próximo: medir fixação e erro por alvo no dispositivo.

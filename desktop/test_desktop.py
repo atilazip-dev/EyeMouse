@@ -44,9 +44,30 @@ class DesktopTests(unittest.TestCase):
     def test_filter(self):
         f=CursorFilter()
         self.assertEqual(f.update((.5,.5),1),(.5,.5))
-        self.assertTrue(.5<f.update((.52,.5),1.03)[0]<.52)
+        self.assertEqual(f.update((.52,.5),1.03),(.5,.5))
         f.reset()
         self.assertEqual(f.update((1.2,-.1),2),(1,0))
+    def test_filter_jitter_and_spike(self):
+        f=CursorFilter();p=(.5,.5);f.update(p,1)
+        for i in range(1,101):
+            self.assertEqual(f.update((.5+(.035 if i%2 else -.035),.5),1+i*.04),p)
+        self.assertEqual(f.update((.99,.99),5.04),p)
+        self.assertEqual(f.update(p,5.08),p)
+    def test_filter_sustained_movement(self):
+        f=CursorFilter();p=(.5,.5);q=(.9,.5);f.update(p,1)
+        self.assertEqual(f.update(q,1.04),p)
+        self.assertEqual(f.update(q,1.08),p)
+        self.assertGreater(f.update(q,1.12)[0],.5)
+        for i in range(4,26):result=f.update(q,1+i*.04)
+        self.assertLessEqual(math.dist(result,q),.025)
+    def test_filter_profiles_and_gap(self):
+        p=(.5,.5);q=(.53,.5);stable=CursorFilter();fast=CursorFilter("responsive")
+        stable.update(p,1);fast.update(p,1)
+        for i in range(1,21):
+            self.assertEqual(stable.update(q,1+i*.04),p)
+            result=fast.update(q,1+i*.04)
+        self.assertGreater(result[0],.52)
+        self.assertEqual(fast.update((.2,.3),3),(.2,.3))
     def test_fresh_sample(self):
         frame=(1,1,10.,(.1,.1))
         self.assertTrue(fresh_sample(True,frame,10.2))

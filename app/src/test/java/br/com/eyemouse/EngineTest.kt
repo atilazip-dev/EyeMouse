@@ -145,11 +145,27 @@ fun main(){
         val held=P(.045,-.06)
         check(model.map(held).distance(screen(held))<.015)
     }
-    test("adaptive cursor damps small oscillation and follows a large shift"){
+    test("stable cursor rejects jitter and isolated outlier"){
+        val f=AdaptiveCursor();val p=P(.5,.5);f.update(p,100)
+        for(i in 1..100)check(f.update(P(.5+if(i%2==0).035 else -.035,.5),100L+i*40)==p)
+        check(f.update(P(.99,.99),4140)==p)
+        check(f.update(p,4180)==p)
+    }
+    test("stable cursor follows sustained gaze shift"){
         val f=AdaptiveCursor();f.update(P(.5,.5),100)
-        check(f.update(P(.52,.5),133).x in .5.. .507)
-        check(f.update(P(.9,.5),166).x>.65)
-        f.reset();check(f.update(P(.2,.2),200)==P(.2,.2))
+        check(f.update(P(.9,.5),140)==P(.5,.5))
+        check(f.update(P(.9,.5),180)==P(.5,.5))
+        check(f.update(P(.9,.5),220).x>.5)
+        var p=P(.5,.5)
+        for(t in 260L..1100L step 40)p=f.update(P(.9,.5),t)
+        check(p.distance(P(.9,.5))<=.025)
+    }
+    test("responsive profile allows smaller sustained movement"){
+        val stable=AdaptiveCursor();val fast=AdaptiveCursor(StabilityProfile.RESPONSIVE)
+        val p=P(.5,.5);stable.update(p,100);fast.update(p,100)
+        var result=p
+        for(t in 140L..900L step 40){check(stable.update(P(.53,.5),t)==p);result=fast.update(P(.53,.5),t)}
+        check(result.x>.52)
     }
     test("adaptive filter resets after missing frames"){
         val f=AdaptiveCursor();f.update(P(.5,.5),100)

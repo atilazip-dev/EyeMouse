@@ -16,6 +16,7 @@ class MainActivity : Activity() {
     private lateinit var mode: Spinner
     private lateinit var delay: Spinner
     private lateinit var preview: CheckBox
+    private lateinit var stability: Spinner
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad=(24*resources.displayMetrics.density).toInt()
@@ -24,7 +25,7 @@ class MainActivity : Activity() {
         fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
         layout.addView(text("EyeMouse",32f))
         layout.addView(text("Átila Haber — Desenvolvedor",14f))
-        layout.addView(text("Controle do celular e computador • Protótipo 0.6.1",18f))
+        layout.addView(text("Controle do celular e computador • Protótipo 0.6.2",18f))
         layout.addView(button("Controlar computador (USB / Bluetooth)") {
             stopService(Intent(this,TrackingService::class.java))
             startActivity(Intent(this,DesktopActivity::class.java))
@@ -37,6 +38,10 @@ class MainActivity : Activity() {
         layout.addView(text("Tempo para clique por fixação",16f))
         delay=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("1 segundo","1,5 segundo","2 segundos"))};layout.addView(delay)
         layout.addView(text("Piscada: fixe o olhar, feche os dois olhos por meio segundo e reabra sem mudar o alvo. Rolagem: fixe o olhar no centro da borda superior ou inferior e volte ao centro para repetir. Modos experimentais.",14f))
+        layout.addView(text("Estabilização do ponteiro (somente cursor)",16f))
+        stability=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Estável — antitremor (padrão)","Equilibrado","Responsivo — movimentos pequenos"))}
+        layout.addView(stability)
+        layout.addView(text("Use Estável para reduzir oscilações; Responsivo para alvos próximos. Teste sem cliques.",14f))
         preview=CheckBox(this).apply{text="Manter prévia da câmera durante uso (somente cursor)"}
         layout.addView(preview)
         layout.addView(button("2. Iniciar / recalibrar") {begin()})
@@ -57,7 +62,7 @@ class MainActivity : Activity() {
         startTracking()
     }
     private fun startTracking(){
-        try {ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).putExtra("mode",ControlMode.values()[mode.selectedItemPosition.coerceIn(0,3)].name).putExtra("dwellMs",listOf(1000L,1500L,2000L)[delay.selectedItemPosition.coerceIn(0,2)]).putExtra("previewInCursor",preview.isChecked));status.text="Iniciando calibração. Olhe para os alvos."}
+        try {ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).putExtra("mode",ControlMode.values()[mode.selectedItemPosition.coerceIn(0,3)].name).putExtra("dwellMs",listOf(1000L,1500L,2000L)[delay.selectedItemPosition.coerceIn(0,2)]).putExtra("previewInCursor",preview.isChecked).putExtra("stability",StabilityProfile.values()[stability.selectedItemPosition.coerceIn(0,2)].name));status.text="Iniciando calibração. Olhe para os alvos."}
         catch(e:Exception){status.text="Falha ao iniciar: ${e.message}"}
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){

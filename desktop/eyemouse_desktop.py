@@ -149,18 +149,29 @@ class Calibration:
                 self.failure="Precisão insuficiente; tente recalibrar."
 
 class CursorFilter:
-    def __init__(self):self.reset()
-    def reset(self):self.p=None;self.t=None
+    PROFILES={"stable":(.025,.050),"balanced":(.015,.032),"responsive":(.008,.018)}
+    def __init__(self,profile="stable"):
+        self.lock,self.release=self.PROFILES[profile];self.reset()
+    def reset(self):
+        self.p=None;self.t=None;self.history=[];self.moving=False;self.pending=None
     def update(self,p,t):
+        if not all(math.isfinite(x) for x in p):raise ValueError("Amostra inválida")
         p=tuple(max(0.,min(1.,x)) for x in p)
         if self.p is None or t<=self.t or t-self.t>.25:
-            self.p=p
-        else:
-            d=math.dist(p,self.p)
-            tau=.32 if d<.035 else .15 if d<.12 else .055
-            alpha=1-math.exp(-(t-self.t)/tau)
-            self.p=tuple(a+(b-a)*alpha for a,b in zip(self.p,p))
-        self.t=t
+            self.reset();self.p=p;self.t=t;self.history=[p]*3;return p
+        dt=t-self.t;self.t=t
+        self.history=self.history[1:]+[p]
+        target=tuple(statistics.median(q[i] for q in self.history) for i in range(2))
+        distance=math.dist(target,self.p)
+        if not self.moving:
+            if distance<self.release:self.pending=None;return self.p
+            candidate=self.pending;self.pending=target
+            if candidate is None or math.dist(candidate,target)>self.release:return self.p
+            self.moving=True;self.pending=None
+        if distance<=self.lock:self.moving=False;return self.p
+        tau=.09 if distance>.12 else .16
+        alpha=1-math.exp(-dt/tau)
+        self.p=tuple(a+(b-a)*alpha for a,b in zip(self.p,target))
         return self.p
 
 class MinimalMouse:
@@ -341,7 +352,7 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.6.1",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.6.2",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
     tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Modo minimalista: ponteiro real, sem painel sobre outros aplicativos.",justify="left",wraplength=590).pack()
@@ -419,6 +430,10 @@ def main():
     tk.Label(row,text='Fixação (segundos):').pack(side='left')
     ttk.Combobox(row,textvariable=dwell_time,values=['1','1.5','2','3'],state='readonly',width=6).pack(side='left')
     tk.Label(home,text='Botões físicos continuam funcionando. Se outro app gera cliques, use somente ponteiro.',wraplength=630).pack()
+    profiles={"Estável — antitremor (padrão)":"stable","Equilibrado":"balanced","Responsivo — movimentos pequenos":"responsive"}
+    stability=tk.StringVar(value=next(iter(profiles)))
+    tk.Label(home,text="Estabilização do ponteiro").pack(pady=(8,2))
+    ttk.Combobox(home,textvariable=stability,values=list(profiles),state="readonly",width=40).pack()
     filt=CursorFilter()
     def stop():
         nonlocal calibrating,active
@@ -434,7 +449,7 @@ def main():
         shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
     def enable():
-        nonlocal active,mouse,lastseq
+        nonlocal active,mouse,lastseq,filt
         connected,frame=receiver.snapshot()
         if active:return
         if model is None or not connected or frame[0]!=session:
@@ -445,7 +460,7 @@ def main():
         if mode!="cursor" and not click_quality(calibration_result):
             status.set("Precisão insuficiente para cliques oculares. Use somente ponteiro ou recalibre.");return
         mouse=MinimalMouse(mode,float(dwell_time.get()))
-        filt.reset();lastseq=frame[1];active=True
+        filt=CursorFilter(profiles[stability.get()]);lastseq=frame[1];active=True
         status.set("Mouse minimalista ativo. F8 para parar.")
         root.iconify()
     tk.Button(home,text="1. Calibrar no monitor",command=start_calibration).pack(pady=3)

@@ -28,6 +28,7 @@ class TrackingService:LifecycleService(){
     private var lastTimestamp=0L
     private var started=false;private var mode=ControlMode.CURSOR
     private var dwellMs=1000L
+    private var stability=StabilityProfile.STABLE
     private var lastFrame=0L;private var lastSize:Pair<Int,Int>?=null
     private var session=CalibrationSession()
     private val headAnchor=HeadAnchor()
@@ -56,7 +57,7 @@ class TrackingService:LifecycleService(){
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         super.onStartCommand(intent,flags,startId)
         if(intent?.action=="STOP"){requestStop();return START_NOT_STICKY}
-        if(intent?.action=="PAUSE"){if(!started){requestStop();return START_NOT_STICKY};mode=ControlMode.CURSOR;engine=GestureEngine(mode);notifyStatus();return START_NOT_STICKY}
+        if(intent?.action=="PAUSE"){if(!started){requestStop();return START_NOT_STICKY};mode=ControlMode.CURSOR;engine=GestureEngine(mode,dwellMs,stability);notifyStatus();return START_NOT_STICKY}
         try {
             val nm=getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel("tracking","EyeMouse ativo",NotificationManager.IMPORTANCE_LOW))
@@ -65,6 +66,7 @@ class TrackingService:LifecycleService(){
             if(a==null || !a.show()){fail("Ative a acessibilidade.");return START_NOT_STICKY}
             mode=runCatching{ControlMode.valueOf(intent?.getStringExtra("mode")?:"CURSOR")}.getOrDefault(ControlMode.CURSOR);dwellMs=(intent?.getLongExtra("dwellMs",1000L)?:1000L).coerceIn(800L,2500L)
             previewInCursor=intent?.getBooleanExtra("previewInCursor",false)==true
+            stability=runCatching{StabilityProfile.valueOf(intent?.getStringExtra("stability")?:"STABLE")}.getOrDefault(StabilityProfile.STABLE)
             resetCalibration();notifyStatus()
             if(!started){started=true;startCamera();main.post(watchdog)}
         }catch(e:Exception){fail("Não foi possível iniciar: ${e.message}")}
@@ -81,7 +83,7 @@ class TrackingService:LifecycleService(){
     }
     private fun notifyStatus(){getSystemService(NotificationManager::class.java).notify(1,notification())}
     private fun resetCalibration(){
-        generation++;captureGeneration=generation;session=CalibrationSession();engine=GestureEngine(mode,dwellMs)
+        generation++;captureGeneration=generation;session=CalibrationSession();engine=GestureEngine(mode,dwellMs,stability)
         headAnchor.reset();previewWanted=true
         EyeAccessibility.current?.apply{
             clearGuideFrame()
@@ -193,7 +195,7 @@ class TrackingService:LifecycleService(){
                 val method=if(session.model!!.nonlinear)"curva" else "linear"
                 val report=String.format(java.util.Locale.US,"Erro RMS %.1f%%; pior %.1f%% (%s)",q.rms*100,q.worst*100,method)
                 getSharedPreferences("diagnostics",MODE_PRIVATE).edit().putString("lastCalibration",report).apply()
-                if(!q.gesturesAllowed && mode!=ControlMode.CURSOR){mode=ControlMode.CURSOR;engine=GestureEngine(mode);notifyStatus()}
+                if(!q.gesturesAllowed && mode!=ControlMode.CURSOR){mode=ControlMode.CURSOR;engine=GestureEngine(mode,dwellMs,stability);notifyStatus()}
                 guide("Posição correta",previewInCursor && mode==ControlMode.CURSOR)
                 Toast.makeText(this,report + if(!q.gesturesAllowed) " • gestos bloqueados" else "",Toast.LENGTH_LONG).show()
                 a.render(null,message="Calibração aprovada");return

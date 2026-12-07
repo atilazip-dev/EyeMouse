@@ -1,4 +1,4 @@
-# EyeMouse Desktop (0.6.1-desktop-alpha)
+# EyeMouse Desktop (0.6.2-desktop-alpha)
 
 **Átila Haber — Desenvolvedor**
 
@@ -33,6 +33,10 @@ Protótipo experimental gratuito de rastreamento ocular pelo celular para o comp
 O Bluetooth utiliza RFCOMM autenticado do Android, verifica o endereço do PC escolhido e valida o código da sessão no receptor. O PC precisa suportar portas COM virtuais SPP. Não é Bluetooth LE nem perfil HID; requer o receptor EyeMouse. Compatibilidade com adaptadores e latência ainda não foram verificadas em aparelhos físicos.
 
 Para executar a partir do código-fonte, instale `python -m pip install pyserial==3.5`. O pacote Windows portátil inclui a dependência.
+
+## Estabilização do ponteiro
+
+Escolha Estável (padrão), Equilibrado ou Responsivo antes de iniciar. A mediana de três amostras rejeita picos isolados, e a histerese mantém o cursor imóvel diante de pequenas oscilações. Estável pode dificultar movimentos curtos; Responsivo reduz essa zona. O filtro não corrige erros sistemáticos de calibração. Compare perfis em área segura, somente ponteiro. No Android a mudança se aplica somente ao modo cursor.
 
 ## Mouse minimalista e integração
 
