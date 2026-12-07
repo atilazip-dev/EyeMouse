@@ -1,6 +1,6 @@
 import unittest
 import math
-from webcam_capture import extract, Anchor, recovery, face_outline, template_outline, draw_guide, Webcam
+from webcam_capture import extract, Anchor, recovery, face_outline, adaptive_preview, framing_quality, compensated_compatible, Webcam
 
 def points():
     l=[(.5,.3)]*478
@@ -30,7 +30,9 @@ class WebcamTests(unittest.TestCase):
         self.assertFalse(a.update(moved,1.9))
         self.assertIn("direita",recovery(p,moved))
         self.assertFalse(a.update(None,2))
-        self.assertTrue(a.update(p,2.1))
+        self.assertFalse(a.update(p,2.1))
+        self.assertFalse(a.update(p,2.2))
+        self.assertTrue(a.update(p,2.3))
     def test_guide_reference_is_frozen(self):
         l=points();reference=face_outline(l)
         self.assertEqual(len(reference),4)
@@ -39,16 +41,32 @@ class WebcamTests(unittest.TestCase):
         self.assertEqual(reference[0][0],original)
         self.assertNotEqual(face_outline(l)[0][0],original)
         self.assertIsNone(face_outline([]))
-    def test_lower_template(self):
-        normal=template_outline(.75);low=template_outline(.75,True)
-        self.assertGreater(low[1][0][1],normal[1][0][1])
-        self.assertTrue(all(0<=x<=1 and 0<=y<=.75 for group in low for x,y in group))
-    def test_guide_visible_without_detection(self):
+    def test_similarity_compensation(self):
+        l=points();base=extract(l,1280)
+        c,s=math.cos(.14),math.sin(.14)
+        changed=[(.5+.06+1.15*(c*(x-.5)-s*(y-.3)),.3+.03+1.15*(s*(x-.5)+c*(y-.3))) for x,y in l]
+        other=extract(changed,1280)
+        for a,b in zip(base[0],other[0]):self.assertAlmostEqual(a,b,places=9)
+        self.assertTrue(compensated_compatible(base[1],other[1]))
+        far=((.9,.7),*base[1][1:])
+        self.assertFalse(compensated_compatible(base[1],far))
+        turned=(*base[1][:3],(.2,.5))
+        self.assertFalse(compensated_compatible(base[1],turned))
+    def test_framing_accepts_low_face_and_mouth_expression(self):
+        l=[(x,y+.22) for x,y in points()]
+        l[17]=(.5,.7)
+        sample=extract(l,1280)
+        self.assertTrue(framing_quality(l,sample,1280,960)[0])
+        self.assertFalse(framing_quality(l,extract(l,200),200,150)[0])
+        edge=[(x+.5,y) for x,y in l]
+        self.assertFalse(framing_quality(edge,extract(edge,1280),1280,960)[0])
+    def test_adaptive_preview_shape_and_visibility(self):
         import numpy as np
         frame=np.zeros((480,640,3),dtype=np.uint8)
-        image=draw_guide(frame,[],None,False,True)
-        self.assertEqual(image.shape,(480,640,3))
+        image=adaptive_preview(frame,points(),True,64)
+        self.assertEqual(image.shape,(360,480,3))
         self.assertGreater(int(image.sum()),0)
+        self.assertEqual(adaptive_preview(frame,[],False).shape,(360,480,3))
     def test_reanchor_invalidates_previous_sample(self):
         cam=Webcam(0,640,480,"V4L2")
         cam.publish((.1,.1),1,"old")

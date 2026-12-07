@@ -44,27 +44,54 @@ def compatible(a,b,strict=False):
             abs(math.atan2(math.sin(b[2]-a[2]),math.cos(b[2]-a[2])))<=(.07 if strict else .15) and
             math.dist(a[3],b[3])<=(.05 if strict else .10))
 
+def compensated_compatible(a,b):
+    """Bounded 2D similarity tolerance. Gaze features are already eye-local
+    and invariant to translation, uniform scale and in-plane rotation.
+    Nose geometry still gates out-of-plane changes; this is not 3D correction.
+    """
+    return (math.dist(a[0],b[0])<=a[1]*.45 and
+            abs(math.log(b[1]/a[1]))<=.28 and
+            abs(math.atan2(math.sin(b[2]-a[2]),math.cos(b[2]-a[2])))<=.25 and
+            math.dist(a[3],b[3])<=.10)
+
+def framing_quality(points,sample,w,h):
+    if sample is None:return False,"Olhos não detectados com segurança"
+    gaze,pose,eye_pixels=sample
+    # No fixed screen center, mouth position or absolute head roll requirement.
+    # Both eyes must have a margin inside the actual sensor image.
+    ids=(33,133,159,145,468,362,263,386,374,473)
+    if any(not (.025<=points[i][0]<=.975 and .025<=points[i][1]*w/h<=.975) for i in ids):
+        return False,"Olhos próximos à borda da imagem"
+    if eye_pixels<24:return False,"Aproxime um pouco ou ajuste o zoom da câmera"
+    if abs(pose[3][0])>.30:return False,"Um olho está muito de lado"
+    return True,"Boa visibilidade" if eye_pixels>=35 else "Visibilidade suficiente; mais pixels podem ajudar"
+
 def recovery(a,b):
     if b is None:return "Mostre o rosto e os dois olhos"
-    if compatible(a,b):return "Posição correta"
+    if compensated_compatible(a,b):return "Posição compensada"
     dx=b[0][0]-a[0][0];dy=b[0][1]-a[0][1]
-    if math.hypot(dx,dy)>a[1]*.16:
+    if math.hypot(dx,dy)>a[1]*.45:
         if abs(dx)>=abs(dy):return "Mova o rosto para "+("direita" if dx>0 else "esquerda")+" na imagem"
         return "Mova o rosto para "+("cima" if dy>0 else "baixo")
-    if b[1]<a[1]*math.exp(-.16):return "Aproxime o rosto"
-    if b[1]>a[1]*math.exp(.16):return "Afaste o rosto"
-    return "Alinhe a inclinação e o nariz com a referência"
+    if b[1]<a[1]*math.exp(-.28):return "Aproxime o rosto"
+    if b[1]>a[1]*math.exp(.28):return "Afaste o rosto"
+    return "Mudança de orientação fora do limite; retome a postura ou regrave"
 
 class Anchor:
-    def __init__(self):self.ref=None;self.candidate=None;self.since=0;self.last=None
+    def __init__(self):self.ref=None;self.candidate=None;self.since=0;self.last=None;self.good=0
     def update(self,pose,now):
-        if self.ref is not None:return pose is not None and compatible(self.ref,pose)
+        if self.ref is not None:
+            if pose is None or not compensated_compatible(self.ref,pose):
+                self.good=0;self.last=None;return False
+            self.good=self.good+1 if self.last is not None and 0<now-self.last<=.35 else 1
+            self.last=now
+            return self.good>=3
         if pose is None:
             self.candidate=None;self.last=None;return False
         if self.last is None or not 0<now-self.last<=.35 or self.candidate is None or not compatible(self.candidate,pose,True):
             self.candidate=pose;self.since=now
         self.last=now
-        if now-self.since>=.7:self.ref=pose;return True
+        if now-self.since>=.7:self.ref=pose;self.good=3;return True
         return False
 
 # Face oval, eye contours and mouth contour (MediaPipe indices).
@@ -79,39 +106,42 @@ def face_outline(points):
     if len(points)<478 or not all(math.isfinite(v) for p in points for v in p):return None
     return tuple(tuple(points[i] for i in group) for group in GUIDE_GROUPS)
 
-def template_outline(aspect,low=False):
-    """Illustrative guide, not a measured anatomical model. Coordinates in width units."""
-    cx=.5;cy=aspect*(.49 if low else .38);w=min(.25,aspect*.28)
-    def ellipse(x,y,rx,ry,n=32):
-        return tuple((x+rx*math.cos(2*math.pi*i/n),y+ry*math.sin(2*math.pi*i/n)) for i in range(n))
-    return (ellipse(cx,cy+w*.20,w*.65,w*.87),
-            ellipse(cx-w*.29,cy,w*.18,w*.075,18),
-            ellipse(cx+w*.29,cy,w*.18,w*.075,18),
-            ellipse(cx,cy+w*.56,w*.22,w*.055,20))
-
-def draw_guide(bgr,points,reference,valid,low=False):
-    """Render on the camera frame, then mirror reference and live face together."""
+def adaptive_preview(bgr,points,valid,eye_pixels=0):
+    """Display-only auto pan/zoom/roll. Never feed the warped preview to inference."""
     import cv2
     import numpy as np
     h,w=bgr.shape[:2]
-    def draw(groups,color,thickness):
-        for group in groups:
-            if group:
-                xy=np.asarray([(round(x*w),round(y*w)) for x,y in group],dtype=np.int32)
-                cv2.polylines(bgr,[xy],True,color,thickness,cv2.LINE_AA)
-    guide=reference if reference is not None else template_outline(h/w,low)
-    # High-contrast outline with dark halo to remain visible on bright backgrounds.
-    thickness=max(2,round(w/480))
-    draw(guide,(25,45,65),thickness+3)
-    draw(guide,(255,175,55),thickness)
-    current=face_outline(points)
-    if current:
-        color=(75,225,95) if valid else (20,180,255)
-        draw(current,color,max(1,thickness-1))
-        for i in (468,473):
-            x,y=points[i]
-            cv2.circle(bgr,(round(x*w),round(y*w)),max(4,thickness*2),color,thickness,cv2.LINE_AA)
-    return cv2.flip(bgr,1)
+    groups=face_outline(points)
+    if groups is None:
+        image=cv2.resize(cv2.flip(bgr,1),(480,360))
+        cv2.putText(image,"Aguardando rosto",(12,28),cv2.FONT_HERSHEY_SIMPLEX,.65,(255,255,255),2,cv2.LINE_AA)
+        return image
+    left,right=points[33],points[263]
+    dx,dy=right[0]-left[0],right[1]-left[1]
+    span=math.hypot(dx,dy)*w
+    if span<1:return cv2.resize(cv2.flip(bgr,1),(480,360))
+    center=((left[0]+right[0])*w/2,(left[1]+right[1])*w/2)
+    roll=math.degrees(math.atan2(dy,dx))
+    scale=min(5.,170/span)
+    mat=cv2.getRotationMatrix2D(center,roll,scale)
+    mat[0,2]+=240-center[0];mat[1,2]+=130-center[1]
+    image=cv2.warpAffine(bgr,mat,(480,360),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=(24,30,37))
+    color=(75,225,95) if valid else (30,180,255)
+    def mapped(p):
+        x,y=p[0]*w,p[1]*w
+        return (round(mat[0,0]*x+mat[0,1]*y+mat[0,2]),round(mat[1,0]*x+mat[1,1]*y+mat[1,2]))
+    # Only actual live contours, never an anatomical template or frozen mouth.
+    for group in groups:
+        xy=np.asarray([mapped(p) for p in group],dtype=np.int32)
+        cv2.polylines(image,[xy],True,color,1,cv2.LINE_AA)
+    for i in (468,473):cv2.circle(image,mapped(points[i]),5,color,1,cv2.LINE_AA)
+    image=cv2.flip(image,1)
+    # Sensor resolution quality, independent of the displayed magnification.
+    cv2.rectangle(image,(12,328),(468,354),(24,30,37),-1)
+    cv2.rectangle(image,(12,349),(468,353),(80,80,80),-1)
+    cv2.rectangle(image,(12,349),(12+round(456*min(1.,max(0.,eye_pixels/35))),353),color,-1)
+    cv2.putText(image,f"Olhos: {eye_pixels:.0f} px reais | "+("OK" if valid else "ajuste"),(18,344),cv2.FONT_HERSHEY_SIMPLEX,.49,(235,240,245),1,cv2.LINE_AA)
+    return image
 
 def model_path():
     base=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent))
@@ -141,7 +171,7 @@ class Webcam:
         self.lock=threading.Lock();self.stopped=threading.Event()
         self.connected=False;self.frame=(1,0,0.,None);self.preview=None
         self.message="Abrindo câmera…";self.preview_enabled=True
-        self.capture_reference=threading.Event();self.low_guide=False
+        self.capture_reference=threading.Event()
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):self.thread.start()
     def reanchor(self):
@@ -170,7 +200,7 @@ class Webcam:
             if self.backend=="V4L2":cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*"MJPG"))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH,self.width);cap.set(cv2.CAP_PROP_FRAME_HEIGHT,self.height)
             cap.set(cv2.CAP_PROP_FPS,30)
-            anchor=Anchor();reference=None;armed=False;last_ms=0;last_preview=0;last=None;periods=[]
+            anchor=Anchor();last_ms=0;last_preview=0;last=None;periods=[]
             with create_detector() as detector:
                 with self.lock:self.connected=True
                 while not self.stopped.is_set():
@@ -184,26 +214,27 @@ class Webcam:
                     result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb),stamp)
                     points=[(p.x,p.y*h/w) for p in result.face_landmarks[0]] if len(result.face_landmarks)==1 else []
                     if self.capture_reference.is_set():
-                        self.capture_reference.clear();anchor=Anchor();reference=None;armed=True
+                        self.capture_reference.clear();anchor=Anchor()
                     sample=extract(points,w)
-                    pose=sample[1] if sample else None
-                    if anchor.ref is None and pose is not None and (not .12<=pose[1]<=.60 or not .20<=pose[0][0]<=.80 or abs(pose[2])>.18):
-                        pose=None
-                    valid=anchor.update(pose,now) if armed else False
-                    if valid and reference is None:reference=face_outline(points)
+                    good,hint=framing_quality(points,sample,w,h)
+                    pose=sample[1] if good else None
+                    valid=anchor.update(pose,now)
                     if last is not None and 0<now-last<1:
                         periods=(periods+[now-last])[-30:]
                     last=now
                     fps=1/statistics.mean(periods) if periods else 0
                     ms=(time.monotonic()-now)*1000
-                    hint=recovery(anchor.ref,pose) if anchor.ref else ("Mantenha a posição confortável por um instante" if armed else "Enquadre o rosto e grave a referência")
+                    if good:
+                        hint=("Enquadramento automático: "+recovery(anchor.ref,pose)) if anchor.ref else "Registrando sua postura natural automaticamente"
+                        if sample[2]<35:hint+="; mais pixels nos olhos podem ajudar"
                     metrics=f"{w} × {h} | {fps:.1f} amostras/s | análise {ms:.0f} ms"
-                    if sample:metrics+=f" | menor largura ocular {sample[2]:.0f} px"
+                    if sample:
+                        metrics+=f" | menor largura ocular {sample[2]:.0f} px"
+                        if anchor.ref:metrics+=f" | escala relativa {sample[1][1]/anchor.ref[1]*100:.0f}%"
                     preview=None
                     if self.preview_enabled and now-last_preview>=.15:
                         last_preview=now
-                        bgr=draw_guide(bgr,points,reference,valid,self.low_guide)
-                        preview_img=cv2.resize(bgr,(480,max(1,round(h*480/w))),interpolation=cv2.INTER_AREA)
+                        preview_img=adaptive_preview(bgr,points,valid,sample[2] if sample else 0)
                         ok,buf=cv2.imencode(".png",preview_img)
                         if ok:preview=buf.tobytes()
                     self.publish(sample[0] if valid and sample and ms<350 else None,now,hint+" | "+metrics,preview)

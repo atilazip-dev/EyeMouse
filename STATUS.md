@@ -22,3 +22,6 @@ Desenvolvedor identificado: Átila Haber. Requisito: ponteiro sem sobreposição
 
 ## 0.7.3 — Linux, guia facial visual
 Átila Haber — desenvolvedor. Referência facial explícita com contorno inicial e opção mais baixa; registro da posição confortável após estabilidade contínua; contorno de referência congelado, olhos e boca, marcações atuais verde/laranja. Guia flutuante na calibração e no teste visual Wayland. Regravar invalida a calibração. A geometria é 2D; não há melhoria de precisão comprovada. Teste de hardware pendente.
+
+## 0.7.4 — enquadramento automático
+Átila Haber — desenvolvedor. Eliminado molde genérico e registro manual obrigatório. Prévia de rosto real com transformação de similaridade (translação, zoom e rotação apenas na exibição); contornos atuais e qualidade em pixels do sensor. Referência automática após estabilidade, tolerância limitada à geometria 2D, retomada após três amostras válidas. Não é compensação 3D nem medida de distância física. Aguardando validação física e CI.

@@ -368,7 +368,7 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.3 — Guia facial",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.4 — Enquadramento adaptativo",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     if preview_only:
         tk.Label(home,text="Wayland — laboratório visual: sem controle do mouse global. Esc ou F8 na janela para sair.",wraplength=630,fg="#805000").pack(pady=6)
@@ -378,7 +378,6 @@ def main():
     cam_res=tk.StringVar(value="1280 × 720")
     cam_backend=tk.StringVar(value="V4L2" if linux else "DirectShow")
     cam_status=tk.StringVar(value="Câmera local desligada")
-    low_guide=tk.BooleanVar(value=True)
     floating_guide=tk.BooleanVar(value=True)
     preview_label=tk.Label(home)
     def snapshot():
@@ -397,7 +396,7 @@ def main():
         w,h=map(int,cam_res.get().split(" × "))
         device=cam_index.get()
         camera=Webcam(int(device) if device.isdigit() else device,w,h,cam_backend.get())
-        camera.low_guide=low_guide.get();camera.start()
+        camera.start()
         cam_status.set("Abrindo câmera; aguarde a prévia.")
     def switch_phone():
         nonlocal camera,model,calibration_result
@@ -422,11 +421,10 @@ def main():
             cam_status.set("Inicie a webcam primeiro.");return
         stop();model=None;calibration_result=None
         camera.reanchor()
-        status.set("Mantenha sua posição confortável até os contornos ficarem verdes.")
-    tk.Checkbutton(home,text="Guia inicial mais baixo (posição confortável)",variable=low_guide).pack()
-    tk.Label(home,text="Contorno azul: referência  •  Verde: alinhado  •  Laranja: ajuste",fg="#34495e",wraplength=630).pack()
-    tk.Label(home,text="Enquadre o rosto, sem forçar a postura, e grave a referência.",wraplength=630).pack()
-    tk.Button(home,text="Gravar / regravar posição confortável",command=record_reference).pack(pady=4)
+        status.set("Nova referência automática em preparação; mantenha sua postura natural.")
+    tk.Label(home,text="Enquadramento automático • rosto real, sem molde fixo",font=("Segoe UI",12,"bold"),wraplength=630).pack(pady=(8,2))
+    tk.Label(home,text="Sente-se naturalmente. A prévia acompanha seu rosto e a referência é registrada automaticamente. Verde: apto; laranja: aguarde ou melhore a visibilidade dos olhos.",fg="#34495e",wraplength=630).pack()
+    tk.Button(home,text="Redefinir referência (se mudar de posição)",command=record_reference).pack(pady=4)
     tk.Checkbutton(home,text="Mostrar guia flutuante na calibração e no teste visual",variable=floating_guide).pack()
     tk.Label(home,textvariable=cam_status,wraplength=630).pack()
     preview_label.pack()
@@ -527,7 +525,7 @@ def main():
         nonlocal calibration,calibrating,active,model,session,lastseq,calibration_result
         connected,frame=snapshot()
         if not connected or frame[3] is None or time.monotonic()-frame[2]>.35:
-            status.set("Grave a referência confortável e aguarde o alinhamento verde." if source.get()=="Webcam do PC" else "Alinhe o rosto na câmera e aguarde a conexão.");return
+            status.set("Aguarde o enquadramento automático ficar verde." if source.get()=="Webcam do PC" else "Alinhe o rosto na câmera e aguarde a conexão.");return
         mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=-1
         shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
@@ -577,7 +575,6 @@ def main():
                 if generation==bt_generation:bt_status.set(msg)
         if not preview_only and user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
         if source.get()=="Webcam do PC" and camera and not camera.stopped.is_set():
-            camera.low_guide=low_guide.get()
             camera.preview_enabled=(not active and not calibrating) or (floating_guide.get() and (calibrating or preview_only))
             message,preview=camera.display()
             cam_status.set(message)
