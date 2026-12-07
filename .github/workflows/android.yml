@@ -45,3 +45,24 @@ jobs:
           name: EyeMouse-Desktop-source
           path: desktop/
           if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test Windows receiver
+        run: python -m unittest discover -s desktop -v
+      - name: Build portable Windows executable
+        run: |
+          python -m pip install pyinstaller==6.16.0
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name EyeMouse-Desktop desktop/eyemouse_desktop.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EyeMouse-Desktop-Windows
+          path: |
+            dist/EyeMouse-Desktop.exe
+            desktop/README.md
+          if-no-files-found: error

@@ -1,5 +1,8 @@
 """EyeMouse Desktop experimental receiver. USB/ADB loopback, no images or clicks."""
 import ctypes
+from pathlib import Path
+import shutil
+import subprocess
 import hmac
 import json
 import math
@@ -160,6 +163,51 @@ class CursorFilter:
         self.t=t
         return self.p
 
+def find_adb():
+    """Use only an explicitly installed/bundled platform-tools executable."""
+    name="adb.exe" if sys.platform=="win32" else "adb"
+    base=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+    for candidate in (base/"platform-tools"/name,base/name):
+        if candidate.is_file():return str(candidate)
+    return shutil.which(name)
+
+def select_usb_device(output):
+    devices=[]
+    for line in output.splitlines():
+        parts=line.split()
+        if len(parts)>=2 and parts[0]!="List" and not parts[0].startswith("*"):
+            if parts[0].startswith("emulator-") or ":" in parts[0] or "_adb-tls-" in parts[0]:
+                continue
+            devices.append((parts[0],parts[1]))
+    if len(devices)!=1:
+        raise RuntimeError("Conecte somente um celular USB (sem emuladores).")
+    serial,state=devices[0]
+    if state!="device":
+        raise RuntimeError("Autorize a depuração USB neste computador e tente novamente.")
+    return serial
+
+def prepare_usb(adb,run=subprocess.run):
+    options=dict(capture_output=True,text=True,timeout=12,check=False)
+    if sys.platform=="win32":options["creationflags"]=subprocess.CREATE_NO_WINDOW
+    def call(args):
+        result=run([adb]+args,**options)
+        if result.returncode:
+            raise RuntimeError((result.stderr or result.stdout or "Falha ADB").strip()[:350])
+        return result.stdout
+    serial=select_usb_device(call(["devices"]))
+    # Never replace another application's existing mapping.
+    mappings=call(["-s",serial,"reverse","--list"])
+    for line in mappings.splitlines():
+        fields=line.split()
+        if len(fields)>=2 and fields[-2]=="tcp:8765":
+            if fields[-1]=="tcp:8765":return serial,False
+            raise RuntimeError("Porta USB 8765 ocupada por outro encaminhamento.")
+    call(["-s",serial,"reverse","--no-rebind","tcp:8765","tcp:8765"])
+    return serial,True
+
+def fresh_sample(connected,frame,now):
+    return connected and frame[3] is not None and 0<=now-frame[2]<=.35
+
 def main():
     if sys.platform!="win32":
         raise SystemExit("O controle do mouse desta versão experimental exige Windows.")
@@ -171,7 +219,7 @@ def main():
         except (AttributeError,OSError):pass
     width,height=user32.GetSystemMetrics(0),user32.GetSystemMetrics(1)
     root=tk.Tk();root.title("EyeMouse Desktop — experimental")
-    root.geometry("650x360+40+40")
+    root.geometry("700x510+40+40")
     try: receiver=Receiver()
     except OSError as e:
         from tkinter import messagebox
@@ -181,9 +229,31 @@ def main():
     home.pack(fill="both",expand=True)
     tk.Label(home,text="EyeMouse Desktop",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
-    tk.Label(home,text="Conecte o celular por USB e execute: adb reverse tcp:8765 tcp:8765\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Esta versão move o cursor, sem cliques.",justify="left",wraplength=590).pack()
+    tk.Label(home,text="Conecte o celular por USB, autorize a depuração e prepare a conexão abaixo.\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Esta versão move o cursor, sem cliques.",justify="left",wraplength=590).pack()
     status=tk.StringVar(value="Aguardando celular")
     tk.Label(home,textvariable=status,wraplength=590).pack(pady=12)
+    usb_status=tk.StringVar(value="USB: configuração manual ou pelo botão")
+    tk.Label(home,textvariable=usb_status,wraplength=630).pack(pady=4)
+    usb_results=[]
+    usb_lock=threading.Lock()
+    usb_busy=False
+    def setup_usb():
+        nonlocal usb_busy
+        if usb_busy:return
+        adb=find_adb()
+        if not adb:
+            usb_status.set("ADB não encontrado. Instale o Android Platform-Tools oficial e adicione ao PATH ou à pasta platform-tools ao lado do programa.")
+            return
+        usb_busy=True;usb_status.set("Verificando conexão USB...")
+        def work():
+            try:
+                serial,created=prepare_usb(adb)
+                msg="USB preparado. Informe o código no celular."
+            except (OSError,RuntimeError,subprocess.SubprocessError) as e:
+                msg="USB: "+str(e)
+            with usb_lock:usb_results.append(msg)
+        threading.Thread(target=work,daemon=True).start()
+    tk.Button(home,text="Preparar conexão USB",command=setup_usb).pack(pady=3)
     canvas=tk.Canvas(root,bg="#101923",highlightthickness=0,cursor="none")
     calibration=None;calibrating=False;active=False;model=None;session=None;lastseq=-1
     filt=CursorFilter()
@@ -213,10 +283,13 @@ def main():
     tk.Button(home,text="Parar (F8)",command=stop).pack(pady=3)
     root.bind("<Escape>",lambda _:stop());root.bind("<F8>",lambda _:stop())
     def tick():
-        nonlocal active,model,lastseq,calibrating
+        nonlocal active,model,lastseq,calibrating,usb_busy
+        with usb_lock:
+            if usb_results:
+                usb_status.set(usb_results.pop(0));usb_busy=False
         if user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
         connected,frame=receiver.snapshot();sid,seq,received,p=frame
-        now=time.monotonic();valid=connected and p is not None and now-received<=.35
+        now=time.monotonic();valid=fresh_sample(connected,frame,now)
         if (calibrating or active) and (not connected or sid!=session):
             stop();model=None;status.set("Conexão perdida. Recalibre após reconectar.")
         if calibrating:
@@ -237,11 +310,13 @@ def main():
                 canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
                 canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else "alinhe o rosto no celular"),fill="white",font=("Segoe UI",14))
         elif active:
-            if not valid:filt.reset()
+            if not valid:
+                filt.reset();status.set("Rastreamento pausado — alinhe o rosto no celular. F8 para parar.")
             elif seq!=lastseq:
                 lastseq=seq
                 q=project(model,p)
                 if all(math.isfinite(v) and -.20<=v<=1.20 for v in q):
+                    status.set("Cursor ativo. F8 para parar.")
                     x,y=filt.update(q,received)
                     if not user32.SetCursorPos(round(x*(width-1)),round(y*(height-1))):
                         stop();status.set("O Windows não aceitou o movimento do cursor.")

@@ -4,3 +4,9 @@
 - v0.4.0: implementação de prévia espelhada, marcações de referência, ampliação dos olhos, guia de recuperação com instruções direcionais, ancoragem inicial estável, diagnóstico, modelo não linear opcional, filtro adaptativo e verificação independente ampliada. Código deve passar por CI; nenhuma alegação de resultado físico ainda.
 - Próxima etapa: verificar o resultado da nova compilação, corrigir erros comprovados, testar a guia no celular, medir erro e recuperação em deslocamentos pequenos. Compensação 3D e tolerâncias adaptativas ficam para ciclo posterior.
 - Não utilizar gestos em operações irreversíveis antes da validação física. Chaves de debug podem mudar entre builds, exigindo reinstalação.
+
+## Ciclo 0.5.2 Desktop
+
+- Mantida a branch main na versão 0.4.1, com build confirmado. A correção de vida útil das imagens está nas duas branches; novo teste físico permanece necessário.
+- Corrigida assinatura da função de permissões na ComponentActivity. Adicionado botão de preparação USB, validação de amostras recentes e mensagens de pausa. Pipeline Windows para executável portátil e testes. Não foram validados o executável nem a integração física neste momento.
+- Próxima etapa: consultar CI e validar APK e executável em hardware real; preservar modo cursor sem cliques. O modo desktop exige ADB oficial e autorização USB; não substitui SDK Tobii.

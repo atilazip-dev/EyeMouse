@@ -3,7 +3,8 @@ import math
 import socket
 import time
 import unittest
-from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project
+from subprocess import CompletedProcess
+from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device
 
 def wait_until(predicate, timeout=2):
     end=time.monotonic()+timeout
@@ -44,6 +45,34 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(.5<f.update((.52,.5),1.03)[0]<.52)
         f.reset()
         self.assertEqual(f.update((1.2,-.1),2),(1,0))
+    def test_fresh_sample(self):
+        frame=(1,1,10.,(.1,.1))
+        self.assertTrue(fresh_sample(True,frame,10.2))
+        self.assertFalse(fresh_sample(True,frame,10.36))
+        self.assertFalse(fresh_sample(True,frame,9.9))
+        self.assertFalse(fresh_sample(False,frame,10.2))
+        self.assertFalse(fresh_sample(True,(1,2,10.,None),10.2))
+    def test_usb_selection(self):
+        self.assertEqual(select_usb_device("List of devices attached\nABC123 device\nemulator-5554 device\n192.168.0.2:5555 device\n"),"ABC123")
+        for listing in ("", "A unauthorized\n", "A device\nB device\n"):
+            with self.assertRaises(RuntimeError):select_usb_device(listing)
+    def test_usb_mapping_no_overwrite(self):
+        def fake(existing):
+            calls=[]
+            def run(args,**kwargs):
+                calls.append(args)
+                output="List of devices attached\nABC device\n" if args[-1]=="devices" else existing if args[-1]=="--list" else ""
+                return CompletedProcess(args,0,output,"")
+            return calls,run
+        calls,run=fake("")
+        self.assertEqual(prepare_usb("adb",run),("ABC",True))
+        self.assertEqual(calls[-1],["adb","-s","ABC","reverse","--no-rebind","tcp:8765","tcp:8765"])
+        calls,run=fake("UsbFfs tcp:8765 tcp:8765")
+        self.assertEqual(prepare_usb("adb",run),("ABC",False))
+        self.assertEqual(len(calls),2)
+        calls,run=fake("UsbFfs tcp:8765 tcp:9000")
+        with self.assertRaises(RuntimeError):prepare_usb("adb",run)
+        self.assertEqual(len(calls),2)
     def test_auth_and_disconnect(self):
         r=Receiver(0)
         try:
