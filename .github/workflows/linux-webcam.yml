@@ -17,7 +17,7 @@ jobs:
       - name: Install X11 and webcam prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth x11-xserver-utils libgl1 python3-tk
+          sudo apt-get install -y xvfb xauth x11-xserver-utils libgl1 python3-tk libopenni2-dev
       - name: Install and check local runtime
         run: bash desktop/install-linux.sh
       - name: Unit tests
@@ -32,13 +32,15 @@ jobs:
         run: |
           cd desktop
           xvfb-run -a -s '-screen 0 1280x800x24' .venv/bin/python eyemouse_desktop.py --preview-only --ui-smoke
+      - name: Compile native OpenNI2 IR bridge
+        run: g++ -std=c++17 -O2 -Wall -Wextra -I/usr/include/openni2 desktop/astra_ir.cpp -lOpenNI2 -o /tmp/astra_ir
       - name: Package Linux source installer
         run: |
           mkdir -p EyeMouse-Linux
-          cp desktop/*.py desktop/requirements-linux.txt desktop/install-linux.sh desktop/run-linux.sh desktop/LINUX.md EyeMouse-Linux/
-          tar -czf EyeMouse-Linux-0.7.4.tar.gz EyeMouse-Linux
+          cp desktop/*.py desktop/requirements-linux.txt desktop/install-linux.sh desktop/run-linux.sh desktop/LINUX.md desktop/IR.md desktop/astra_ir.cpp desktop/build-ir.sh EyeMouse-Linux/
+          tar -czf EyeMouse-Linux-0.7.5.tar.gz EyeMouse-Linux
       - uses: actions/upload-artifact@v4
         with:
           name: EyeMouse-Linux-source
-          path: EyeMouse-Linux-0.7.4.tar.gz
+          path: EyeMouse-Linux-0.7.5.tar.gz
           if-no-files-found: error

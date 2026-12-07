@@ -106,7 +106,7 @@ def face_outline(points):
     if len(points)<478 or not all(math.isfinite(v) for p in points for v in p):return None
     return tuple(tuple(points[i] for i in group) for group in GUIDE_GROUPS)
 
-def adaptive_preview(bgr,points,valid,eye_pixels=0):
+def adaptive_preview(bgr,points,valid,eye_pixels=0,show_iris=True):
     """Display-only auto pan/zoom/roll. Never feed the warped preview to inference."""
     import cv2
     import numpy as np
@@ -134,7 +134,8 @@ def adaptive_preview(bgr,points,valid,eye_pixels=0):
     for group in groups:
         xy=np.asarray([mapped(p) for p in group],dtype=np.int32)
         cv2.polylines(image,[xy],True,color,1,cv2.LINE_AA)
-    for i in (468,473):cv2.circle(image,mapped(points[i]),5,color,1,cv2.LINE_AA)
+    if show_iris:
+        for i in (468,473):cv2.circle(image,mapped(points[i]),5,color,1,cv2.LINE_AA)
     image=cv2.flip(image,1)
     # Sensor resolution quality, independent of the displayed magnification.
     cv2.rectangle(image,(12,328),(468,354),(24,30,37),-1)
@@ -194,12 +195,17 @@ class Webcam:
         try:
             import cv2
             import mediapipe as mp
-            backend={"DirectShow":cv2.CAP_DSHOW,"Media Foundation":cv2.CAP_MSMF,"V4L2":cv2.CAP_V4L2}[self.backend]
-            cap=cv2.VideoCapture(self.index,backend)
-            if not cap.isOpened():raise RuntimeError("Câmera indisponível. Teste outro índice ou backend.")
-            if self.backend=="V4L2":cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*"MJPG"))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH,self.width);cap.set(cv2.CAP_PROP_FRAME_HEIGHT,self.height)
-            cap.set(cv2.CAP_PROP_FPS,30)
+            infrared=self.backend=="Orbbec IR (OpenNI2)"
+            if infrared:
+                from infrared import AstraIR, normalize_ir, refine_eyes
+                cap=AstraIR(self.width,self.height)
+            else:
+                backend={"DirectShow":cv2.CAP_DSHOW,"Media Foundation":cv2.CAP_MSMF,"V4L2":cv2.CAP_V4L2}[self.backend]
+                cap=cv2.VideoCapture(self.index,backend)
+                if not cap.isOpened():raise RuntimeError("Câmera indisponível. Teste outro índice ou backend.")
+                if self.backend=="V4L2":cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*"MJPG"))
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH,self.width);cap.set(cv2.CAP_PROP_FRAME_HEIGHT,self.height)
+                cap.set(cv2.CAP_PROP_FPS,30)
             anchor=Anchor();last_ms=0;last_preview=0;last=None;periods=[]
             with create_detector() as detector:
                 with self.lock:self.connected=True
@@ -208,6 +214,10 @@ class Webcam:
                     if not ok or bgr is None:
                         self.publish(None,now,"Sem imagem da câmera")
                         self.stopped.wait(.1);continue
+                    raw_ir=bgr if infrared else None
+                    if infrared:
+                        gray=normalize_ir(raw_ir)
+                        bgr=cv2.cvtColor(gray,cv2.COLOR_GRAY2BGR)
                     h,w=bgr.shape[:2]
                     rgb=cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)
                     stamp=max(last_ms+1,int(now*1000));last_ms=stamp
@@ -215,8 +225,11 @@ class Webcam:
                     points=[(p.x,p.y*h/w) for p in result.face_landmarks[0]] if len(result.face_landmarks)==1 else []
                     if self.capture_reference.is_set():
                         self.capture_reference.clear();anchor=Anchor()
-                    sample=extract(points,w)
-                    good,hint=framing_quality(points,sample,w,h)
+                    # Preserve the face for preview even if IR pupil detection fails.
+                    detected=refine_eyes(raw_ir,points,EYE_CONTOURS) if infrared else points
+                    sample=extract(detected,w) if detected is not None else None
+                    good,hint=framing_quality(detected or points,sample,w,h)
+                    if infrared and detected is None:hint="IR: pupilas não confirmadas; ajuste visibilidade/contraste"
                     pose=sample[1] if good else None
                     valid=anchor.update(pose,now)
                     if last is not None and 0<now-last<1:
@@ -228,13 +241,14 @@ class Webcam:
                         hint=("Enquadramento automático: "+recovery(anchor.ref,pose)) if anchor.ref else "Registrando sua postura natural automaticamente"
                         if sample[2]<35:hint+="; mais pixels nos olhos podem ajudar"
                     metrics=f"{w} × {h} | {fps:.1f} amostras/s | análise {ms:.0f} ms"
+                    if infrared:metrics=f"IR nativo {raw_ir.dtype.itemsize*8} bits | "+metrics
                     if sample:
                         metrics+=f" | menor largura ocular {sample[2]:.0f} px"
                         if anchor.ref:metrics+=f" | escala relativa {sample[1][1]/anchor.ref[1]*100:.0f}%"
                     preview=None
                     if self.preview_enabled and now-last_preview>=.15:
                         last_preview=now
-                        preview_img=adaptive_preview(bgr,points,valid,sample[2] if sample else 0)
+                        preview_img=adaptive_preview(bgr,detected if detected is not None else points,valid,sample[2] if sample else 0,show_iris=not infrared or detected is not None)
                         ok,buf=cv2.imencode(".png",preview_img)
                         if ok:preview=buf.tobytes()
                     self.publish(sample[0] if valid and sample and ms<350 else None,now,hint+" | "+metrics,preview)
