@@ -133,5 +133,62 @@ fun main(){
     test("scroll center rearm requires sustained return"){
         val e=GestureEngine(ControlMode.SCROLL);val bottom=P(.5,.95);open(e,100,1300,bottom);open(e,1400,4000,bottom);e.update(center,EyeState.OPEN,4100);check(open(e,4200,6500,bottom).none{it.command!=Command.NONE})
     }
+    test("linear calibration remains preferred on linear samples"){
+        val pts=CalibrationSession.training.map{P((it.x-.4)/5,(it.y-.3)/8) to it}
+        check(!Calibration.fit(pts)!!.nonlinear)
+    }
+    test("quadratic selection improves synthetic curved mapping"){
+        fun screen(p:P)=P(.5+3*p.x+8*p.x*p.x+.4*p.x*p.y,.5+3*p.y-8*p.y*p.y)
+        val pts=listOf(-.1,0.0,.1).flatMap{x->listOf(-.1,0.0,.1).map{y->P(x,y)}}
+        val model=Calibration.fit(pts.map{it to screen(it)})!!
+        check(model.nonlinear)
+        val held=P(.045,-.06)
+        check(model.map(held).distance(screen(held))<.015)
+    }
+    test("adaptive cursor damps small oscillation and follows a large shift"){
+        val f=AdaptiveCursor();f.update(P(.5,.5),100)
+        check(f.update(P(.52,.5),133).x in .5.. .507)
+        check(f.update(P(.9,.5),166).x>.65)
+        f.reset();check(f.update(P(.2,.2),200)==P(.2,.2))
+    }
+    test("adaptive filter resets after missing frames"){
+        val f=AdaptiveCursor();f.update(P(.5,.5),100)
+        check(f.update(P(.2,.2),500)==P(.2,.2))
+    }
+    test("gesture gate stricter than cursor gate"){
+        check(CalibrationQuality(.09,.14).accepted)
+        check(!CalibrationQuality(.09,.14).gesturesAllowed)
+        check(CalibrationQuality(.04,.08).gesturesAllowed)
+    }
+    test("head recovery directions match mirrored camera"){
+        val r=FacePose(P(.5,.5),.25,0.0,P(0.0,.3))
+        check(HeadGuide.recovery(r,r.copy(center=P(.6,.5))).contains("direita"))
+        check(HeadGuide.recovery(r,r.copy(center=P(.4,.5))).contains("esquerda"))
+        check(HeadGuide.recovery(r,r.copy(center=P(.5,.6))).contains("cima"))
+        check(HeadGuide.recovery(r,r.copy(center=P(.5,.4))).contains("baixo"))
+        check(HeadGuide.recovery(r,r.copy(width=.17)).contains("Aproxime"))
+        check(HeadGuide.recovery(r,r.copy(width=.35)).contains("Afaste"))
+        check(HeadGuide.recovery(r,r)=="Posição correta")
+    }
+    test("initial head anchor requires continuous stable pose"){
+        val p=FacePose(P(.5,.5),.25,0.0,P(0.0,.3));val a=HeadAnchor()
+        for(t in 100L..700L step 100)check(a.update(p,1.33,t)==null)
+        check(a.update(p,1.33,800)==p)
+        a.reset();check(a.update(p,1.33,1000)==null)
+        check(a.update(null,1.33,1100)==null)
+        check(a.update(p,1.33,1800)==null)
+    }
+    test("initial guide rejects off-center and distant face"){
+        val p=FacePose(P(.5,.5),.25,0.0,P(0.0,.3))
+        check(HeadGuide.initial(p,1.33).isEmpty())
+        check(HeadGuide.initial(p.copy(width=.08),1.33).contains("Aproxime"))
+        check(HeadGuide.initial(p.copy(center=P(.1,.5)),1.33).contains("esquerda"))
+    }
+    test("preseeded calibration preserves initial reference during interruption"){
+        val p=FacePose(P(.5,.5),.25,0.0,P(0.0,.3));val s=CalibrationSession()
+        s.seedPose(p);s.observe(Observation(P(.01,.01),p.copy(center=P(.6,.5))),100)
+        check(s.pose==p && s.index==0)
+        s.interrupt();check(s.pose==p)
+    }
     println("$count tests passed")
 }

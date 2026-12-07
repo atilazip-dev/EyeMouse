@@ -15,6 +15,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var mode: Spinner
     private lateinit var delay: Spinner
+    private lateinit var preview: CheckBox
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad=(24*resources.displayMetrics.density).toInt()
@@ -22,8 +23,8 @@ class MainActivity : Activity() {
         fun text(s:String,size:Float)=TextView(this).apply {text=s;textSize=size;setPadding(0,8,0,16)}
         fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
         layout.addView(text("EyeMouse",32f))
-        layout.addView(text("Controle do Android pelo olhar • Protótipo 0.3",18f))
-        layout.addView(text("A câmera frontal estima seu olhar. Nenhuma imagem é armazenada pelo aplicativo. Mantenha o aparelho imóvel, em pé, e o rosto iluminado. A calibração exibe nove alvos de calibração e quatro de verificação. Olhe para cada um sem mover a cabeça.",16f))
+        layout.addView(text("Controle do Android pelo olhar • Protótipo 0.4",18f))
+        layout.addView(text("A câmera frontal estima seu olhar. Nenhuma imagem é armazenada pelo aplicativo. Mantenha o aparelho imóvel, em pé, e o rosto iluminado. Alinhe o rosto com a prévia. Após gravar a posição, olhe para os nove alvos de calibração e oito de verificação. A marca azul indica a referência; a verde ou laranja indica sua posição atual.",16f))
         status=text("",16f);layout.addView(status)
         layout.addView(button("1. Ativar acessibilidade") {startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))})
         layout.addView(text("Modo de controle",16f))
@@ -31,7 +32,13 @@ class MainActivity : Activity() {
         layout.addView(text("Tempo para clique por fixação",16f))
         delay=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("1 segundo","1,5 segundo","2 segundos"))};layout.addView(delay)
         layout.addView(text("Piscada: fixe o olhar, feche os dois olhos por meio segundo e reabra sem mudar o alvo. Rolagem: fixe o olhar no centro da borda superior ou inferior e volte ao centro para repetir. Modos experimentais.",14f))
+        preview=CheckBox(this).apply{text="Manter prévia da câmera durante uso (somente cursor)"}
+        layout.addView(preview)
         layout.addView(button("2. Iniciar / recalibrar") {begin()})
+        layout.addView(button("Ver precisão da última calibração") {
+            val report=getSharedPreferences("diagnostics",MODE_PRIVATE).getString("lastCalibration","Nenhuma calibração medida ainda.")
+            android.app.AlertDialog.Builder(this).setTitle("Diagnóstico do olhar").setMessage(report+"\nRMS e pior erro são distâncias normalizadas na tela, medidas em oito alvos independentes. Não medem a precisão de cada clique. Gestos bloqueados se RMS > 6% ou pior erro > 10%.").setPositiveButton("OK",null).show()
+        })
         layout.addView(button("Abrir área segura de testes") {startActivity(Intent(this,PracticeActivity::class.java))})
         layout.addView(button("Parar câmera e cursor") {stopService(Intent(this,TrackingService::class.java));status.text="Parado."})
         layout.addView(text("Comece com os cliques desligados para testar a precisão. Para interromper, use a notificação ou bloqueie a tela. A câmera pode ficar indisponível quando outro aplicativo a utiliza.",14f))
@@ -45,7 +52,7 @@ class MainActivity : Activity() {
         startTracking()
     }
     private fun startTracking(){
-        try {ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).putExtra("mode",ControlMode.values()[mode.selectedItemPosition.coerceIn(0,3)].name).putExtra("dwellMs",listOf(1000L,1500L,2000L)[delay.selectedItemPosition.coerceIn(0,2)]));status.text="Iniciando calibração. Olhe para os alvos."}
+        try {ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).putExtra("mode",ControlMode.values()[mode.selectedItemPosition.coerceIn(0,3)].name).putExtra("dwellMs",listOf(1000L,1500L,2000L)[delay.selectedItemPosition.coerceIn(0,2)]).putExtra("previewInCursor",preview.isChecked));status.text="Iniciando calibração. Olhe para os alvos."}
         catch(e:Exception){status.text="Falha ao iniciar: ${e.message}"}
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){

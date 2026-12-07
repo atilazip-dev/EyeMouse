@@ -29,6 +29,10 @@ class TrackingService:LifecycleService(){
     private var dwellMs=1000L
     private var lastFrame=0L;private var lastSize:Pair<Int,Int>?=null
     private var session=CalibrationSession()
+    private val headAnchor=HeadAnchor()
+    @Volatile private var previewWanted=true
+    private var previewInCursor=false
+    private var lastPreviewAt=0L
     private var engine=GestureEngine(mode)
     private var generation=0
     @Volatile private var captureGeneration=0
@@ -37,7 +41,14 @@ class TrackingService:LifecycleService(){
         if(closing)return
         val a=EyeAccessibility.current
         if(a==null || getSystemService(KeyguardManager::class.java).isKeyguardLocked){requestStop();return}
-        if(lastFrame!=0L && SystemClock.elapsedRealtime()-lastFrame>500){engine.interrupt();session.interrupt(); if(session.failure==null)a.render(session.target,message="Aguardando câmera / rosto",calibration=!session.ready)}
+        if(lastFrame!=0L && SystemClock.elapsedRealtime()-lastFrame>500){
+            engine.interrupt();session.interrupt();headAnchor.reset();previewWanted=true
+            a.clearGuideFrame()
+            if(session.failure==null){
+                a.guide(null,session.pose,"Aguardando imagem da câmera",true)
+                a.render(if(session.pose!=null)session.target else null,message="Rastreamento pausado",calibration=!session.ready)
+            }
+        }
         main.postDelayed(this,250)
     }}
     override fun onCreate(){super.onCreate();ContextCompat.registerReceiver(this,screenOff,IntentFilter(Intent.ACTION_SCREEN_OFF),ContextCompat.RECEIVER_NOT_EXPORTED)}
@@ -51,7 +62,9 @@ class TrackingService:LifecycleService(){
             if(Build.VERSION.SDK_INT>=29)startForeground(1,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) else startForeground(1,notification())
             val a=EyeAccessibility.current
             if(a==null || !a.show()){fail("Ative a acessibilidade.");return START_NOT_STICKY}
-            mode=runCatching{ControlMode.valueOf(intent?.getStringExtra("mode")?:"CURSOR")}.getOrDefault(ControlMode.CURSOR);dwellMs=(intent?.getLongExtra("dwellMs",1000L)?:1000L).coerceIn(800L,2500L);resetCalibration();notifyStatus()
+            mode=runCatching{ControlMode.valueOf(intent?.getStringExtra("mode")?:"CURSOR")}.getOrDefault(ControlMode.CURSOR);dwellMs=(intent?.getLongExtra("dwellMs",1000L)?:1000L).coerceIn(800L,2500L)
+            previewInCursor=intent?.getBooleanExtra("previewInCursor",false)==true
+            resetCalibration();notifyStatus()
             if(!started){started=true;startCamera();main.post(watchdog)}
         }catch(e:Exception){fail("Não foi possível iniciar: ${e.message}")}
         return START_NOT_STICKY
@@ -68,7 +81,12 @@ class TrackingService:LifecycleService(){
     private fun notifyStatus(){getSystemService(NotificationManager::class.java).notify(1,notification())}
     private fun resetCalibration(){
         generation++;captureGeneration=generation;session=CalibrationSession();engine=GestureEngine(mode,dwellMs)
-        EyeAccessibility.current?.render(session.target,message="Olhe para o ponto 1/${CalibrationSession.targets.size}",calibration=true)
+        headAnchor.reset();previewWanted=true
+        EyeAccessibility.current?.apply{
+            clearGuideFrame()
+            guide(null,null,"Posicione o rosto e mantenha a cabeça parada",true)
+            render(null,message="Alinhamento inicial",calibration=true)
+        }
     }
     private fun startCamera(){
         worker.execute{
@@ -105,33 +123,77 @@ class TrackingService:LifecycleService(){
             val timestamp=maxOf(captured,lastTimestamp+1);lastTimestamp=timestamp
             val image=BitmapImageBuilder(r).build()
             val result=try{detector?.detectForVideo(image,timestamp)}finally{image.close()}
-            val points=result?.faceLandmarks()?.singleOrNull()?.map{P(it.x().toDouble(),it.y().toDouble()*r.height/r.width)}
+            val aspect=r.height.toDouble()/r.width
+            val points=result?.faceLandmarks()?.singleOrNull()?.map{P(it.x().toDouble(),it.y().toDouble()*aspect)}
             val observation=points?.let{ l -> FacePose.from(l)?.let{p -> FrameObservation(EyeFeatures.extract(l),p,EyeFeatures.state(l))}}
-            main.post{if(!closing && epoch==generation && SystemClock.elapsedRealtime()-captured<350)consume(observation,captured)}
+            // Independent, downsampled preview, limited to ~7 FPS; no image persistence.
+            var preview:GuideFrame?=null
+            if(previewWanted && captured-lastPreviewAt>=140){
+                val w=minOf(r.width,480);val h=(w*aspect).toInt().coerceAtLeast(1)
+                val thumb=if(w==r.width && h==r.height)r.copy(Bitmap.Config.ARGB_8888,false) else Bitmap.createScaledBitmap(r,w,h,true)
+                if(thumb!=null){preview=GuideFrame(thumb,points,observation?.pose,aspect);lastPreviewAt=captured}
+            }
+            main.post{if(!closing && epoch==generation && SystemClock.elapsedRealtime()-captured<350)consume(observation,captured,aspect,preview)}
         }catch(e:Exception){main.post{if(!closing)fail("Erro de análise: ${e.message}")}}
         finally{if(rotated!==bitmap)rotated?.recycle();bitmap?.recycle();frame.close()}
     }
     private data class FrameObservation(val gaze:P?,val pose:FacePose,val eyes:EyeState)
-    private fun consume(observation:FrameObservation?,now:Long){
+    private fun consume(observation:FrameObservation?,now:Long,aspect:Double,preview:GuideFrame?){
         val a=EyeAccessibility.current?:run{requestStop();return}
         val size=a.size()?:return
         lastFrame=now
-        if(size.first>=size.second){engine.interrupt();if(lastSize!=null){lastSize=null;resetCalibration()};a.render(null,message="Volte à orientação vertical");return}
+        if(size.first>=size.second){engine.interrupt();if(lastSize!=null){lastSize=null;resetCalibration()};a.guide(null,null,"",false);a.render(null,message="Volte à orientação vertical");return}
         if(size!=lastSize){lastSize=size;resetCalibration();return}
         if(getSystemService(KeyguardManager::class.java).isKeyguardLocked){requestStop();return}
-        session.failure?.let{a.render(null,message=it);return}
-        if(observation==null || session.pose?.compatible(observation.pose)==false){
+        session.failure?.let{previewWanted=false;a.guide(null,null,"",false);a.render(null,message=it);return}
+        fun guide(hint:String,visible:Boolean=true){
+            previewWanted=visible
+            a.guide(preview,session.pose,hint,visible)
+        }
+        if(session.pose==null){
+            val p=observation?.pose
+            val hint=HeadGuide.initial(p,aspect)
+            val open=observation?.eyes==EyeState.OPEN && observation?.gaze!=null
+            val ref=headAnchor.update(p?.takeIf{open},aspect,now)
+            if(ref!=null){
+                session.seedPose(ref)
+                guide("Posição gravada. Olhe para o alvo amarelo")
+                a.render(session.target,message="Olhe para o ponto 1/"+CalibrationSession.targets.size,calibration=true)
+            }else {
+                guide(if(hint.isNotEmpty())hint else if(!open)"Abra os olhos e olhe de frente" else "Ótimo! Mantenha a cabeça parada")
+                a.render(null,message="Alinhamento inicial",calibration=true)
+            }
+            return
+        }
+        val reference=session.pose!!
+        if(observation==null || !reference.compatible(observation.pose)){
             engine.interrupt();session.interrupt()
-            a.render(session.target,message=if(observation==null)"Posicione o rosto e abra os olhos" else "Retorne à posição calibrada",calibration=!session.ready);return
+            guide(HeadGuide.recovery(reference,observation?.pose))
+            a.render(if(session.ready)null else session.target,message="Alinhe o rosto com a marca azul",calibration=!session.ready)
+            return
         }
         if(!session.ready){
             val progress=session.observe(observation.gaze?.takeIf{observation.eyes==EyeState.OPEN}?.let{Observation(it,observation.pose)},now)
             val error=session.failure
-            if(error!=null){a.render(null,message=error);return}
-            if(session.ready){a.render(null,message="Calibração aprovada");return}
+            if(error!=null){
+                session.quality?.let{q->getSharedPreferences("diagnostics",MODE_PRIVATE).edit().putString("lastCalibration",String.format(java.util.Locale.US,"Reprovada: RMS %.1f%%; pior %.1f%%",q.rms*100,q.worst*100)).apply()}
+                guide("",false);a.render(null,message=error);return
+            }
+            if(session.ready){
+                val q=session.quality!!
+                val method=if(session.model!!.nonlinear)"curva" else "linear"
+                val report=String.format(java.util.Locale.US,"Erro RMS %.1f%%; pior %.1f%% (%s)",q.rms*100,q.worst*100,method)
+                getSharedPreferences("diagnostics",MODE_PRIVATE).edit().putString("lastCalibration",report).apply()
+                if(!q.gesturesAllowed && mode!=ControlMode.CURSOR){mode=ControlMode.CURSOR;engine=GestureEngine(mode);notifyStatus()}
+                guide("Posição correta",previewInCursor && mode==ControlMode.CURSOR)
+                Toast.makeText(this,report + if(!q.gesturesAllowed) " • gestos bloqueados" else "",Toast.LENGTH_LONG).show()
+                a.render(null,message="Calibração aprovada");return
+            }
+            guide(if(observation.eyes==EyeState.OPEN)"Posição correta. Olhe para o alvo amarelo" else "Abra os olhos e retome o alvo")
             a.render(session.target,progress,"Olhe para o ponto ${session.index+1}/${CalibrationSession.targets.size}",true)
             return
         }
+        guide("Posição correta • olhos ampliados",previewInCursor && mode==ControlMode.CURSOR)
         val output=engine.update(observation.gaze?.let{session.model!!.map(it)},observation.eyes,now)
         a.render(output.point,output.progress,if(mode==ControlMode.SCROLL)"Olhe para cima/baixo; volte ao centro" else "")
         if(SystemClock.elapsedRealtime()-now<250 && !getSystemService(KeyguardManager::class.java).isKeyguardLocked){

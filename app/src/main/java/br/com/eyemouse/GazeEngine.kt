@@ -42,24 +42,107 @@ object EyeFeatures {
     }
 }
 
-class Calibration private constructor(private val cx: DoubleArray, private val cy: DoubleArray) {
-    fun map(p: P) = P(cx[0]+cx[1]*p.x+cx[2]*p.y,cy[0]+cy[1]*p.x+cy[2]*p.y)
+class Calibration private constructor(
+    private val affineX: DoubleArray, private val affineY: DoubleArray,
+    private val center: P = P(0.0,0.0), private val scale: P = P(1.0,1.0),
+    private val quadX: DoubleArray? = null, private val quadY: DoubleArray? = null,
+    private val low: P = P(-2.0,-2.0), private val high: P = P(2.0,2.0)
+) {
+    val nonlinear get()=quadX!=null
+    fun map(p:P):P {
+        fun eval(c:DoubleArray,x:Double,y:Double)=c[0]+c[1]*x+c[2]*y
+        val affine=P(eval(affineX,p.x,p.y),eval(affineY,p.x,p.y))
+        if(quadX==null || quadY==null)return affine
+        // Beyond observed input range extend the affine part, freezing the nonlinear correction.
+        val x=((p.x-center.x)/scale.x).coerceIn(low.x,high.x)
+        val y=((p.y-center.y)/scale.y).coerceIn(low.y,high.y)
+        val v=doubleArrayOf(1.0,x,y,x*x,x*y,y*y)
+        fun correction(c:DoubleArray)=v.indices.sumOf{v[it]*c[it]}
+        return affine+P(correction(quadX),correction(quadY))
+    }
     companion object {
-        fun fit(samples: List<Pair<P,P>>): Calibration? {
-            if(samples.size<5 || samples.any{ !it.first.finite() || !it.second.finite() }) return null
-            val a = Array(3){DoubleArray(3)}; val bx=DoubleArray(3); val by=DoubleArray(3)
-            for((p,t) in samples){ val f=doubleArrayOf(1.0,p.x,p.y); for(i in 0..2){bx[i]+=f[i]*t.x;by[i]+=f[i]*t.y;for(j in 0..2)a[i][j]+=f[i]*f[j]} }
-            fun solve(b: DoubleArray): DoubleArray? {
-                val m=Array(3){i->DoubleArray(4){j->if(j==3)b[i] else a[i][j]}}
-                for(i in 0..2){val k=(i..2).maxByOrNull{abs(m[it][i])}!!;if(abs(m[k][i])<1e-8)return null
-                    val tmp=m[i];m[i]=m[k];m[k]=tmp; val d=m[i][i];for(j in i..3)m[i][j]/=d
-                    for(r in 0..2)if(r!=i){val f=m[r][i];for(j in i..3)m[r][j]-=f*m[i][j]}}
-                return DoubleArray(3){m[it][3]}
+        private fun solve(a:Array<DoubleArray>,b:DoubleArray):DoubleArray? {
+            val n=b.size
+            val m=Array(n){i->DoubleArray(n+1){j->if(j==n)b[i] else a[i][j]}}
+            for(i in 0 until n){
+                val k=(i until n).maxByOrNull{abs(m[it][i])}!!
+                if(abs(m[k][i])<1e-8)return null
+                val tmp=m[i];m[i]=m[k];m[k]=tmp
+                val d=m[i][i];for(j in i..n)m[i][j]/=d
+                for(r in 0 until n)if(r!=i){val v=m[r][i];for(j in i..n)m[r][j]-=v*m[i][j]}
             }
-            val c=Calibration(solve(bx)?:return null,solve(by)?:return null)
-            val error=sqrt(samples.map{c.map(it.first).distance(it.second).pow(2)}.average())
-            return c.takeIf{error.isFinite() && error<0.15 && hypot(it.cx[1],it.cx[2])<150 && hypot(it.cy[1],it.cy[2])<150}
+            return DoubleArray(n){m[it][n]}.takeIf{it.all{v->v.isFinite()}}
         }
+        private fun regression(rows:List<DoubleArray>,targets:List<P>,ridge:Double=0.0):Pair<DoubleArray,DoubleArray>? {
+            val n=rows.first().size;val a=Array(n){DoubleArray(n)};val bx=DoubleArray(n);val by=DoubleArray(n)
+            for((k,f) in rows.withIndex())for(i in 0 until n){
+                bx[i]+=f[i]*targets[k].x;by[i]+=f[i]*targets[k].y
+                for(j in 0 until n)a[i][j]+=f[i]*f[j]
+            }
+            for(i in 3 until n)a[i][i]+=ridge
+            return (solve(a,bx)?:return null) to (solve(a,by)?:return null)
+        }
+        private fun affine(samples:List<Pair<P,P>>):Calibration? {
+            val c=regression(samples.map{doubleArrayOf(1.0,it.first.x,it.first.y)},samples.map{it.second})?:return null
+            if(hypot(c.first[1],c.first[2])>=150 || hypot(c.second[1],c.second[2])>=150)return null
+            return Calibration(c.first,c.second)
+        }
+        private fun quadratic(samples:List<Pair<P,P>>):Calibration? {
+            val a=affine(samples)?:return null
+            val center=P(samples.map{it.first.x}.average(),samples.map{it.first.y}.average())
+            val scale=P(sqrt(samples.map{(it.first.x-center.x).pow(2)}.average()),sqrt(samples.map{(it.first.y-center.y).pow(2)}.average()))
+            if(scale.x<.002 || scale.y<.002)return null
+            val pts=samples.map{P((it.first.x-center.x)/scale.x,(it.first.y-center.y)/scale.y)}
+            val rows=pts.map{doubleArrayOf(1.0,it.x,it.y,it.x*it.x,it.x*it.y,it.y*it.y)}
+            val residuals=samples.map{it.second-a.map(it.first)}
+            val q=regression(rows,residuals,.08)?:return null
+            val low=P(pts.minOf{it.x},pts.minOf{it.y});val high=P(pts.maxOf{it.x},pts.maxOf{it.y})
+            val model=Calibration(a.affineX,a.affineY,center,scale,q.first,q.second,low,high)
+            // Bound correction across observed domain, not only training samples.
+            for(i in 0..8)for(j in 0..8){
+                val p=P(center.x+scale.x*(low.x+(high.x-low.x)*i/8),center.y+scale.y*(low.y+(high.y-low.y)*j/8))
+                if(model.map(p).distance(a.map(p))>.35)return null
+            }
+            return model
+        }
+        private fun error(model:Calibration,samples:List<Pair<P,P>>)=sqrt(samples.map{model.map(it.first).distance(it.second).pow(2)}.average())
+        private fun crossValidate(samples:List<Pair<P,P>>,nonlinear:Boolean):Double {
+            val errors=samples.indices.map{i->
+                val train=samples.filterIndexed{j,_->i!=j}
+                val m=(if(nonlinear)quadratic(train) else affine(train))?:return Double.POSITIVE_INFINITY
+                m.map(samples[i].first).distance(samples[i].second)
+            }
+            return sqrt(errors.map{it*it}.average())
+        }
+        fun fit(samples:List<Pair<P,P>>):Calibration? {
+            if(samples.size<5 || samples.any{!it.first.finite() || !it.second.finite()})return null
+            val a=affine(samples)?:return null
+            if(samples.size>=9){
+                val q=quadratic(samples)
+                if(q!=null){
+                    val ae=crossValidate(samples,false);val qe=crossValidate(samples,true)
+                    if(qe.isFinite() && qe<.15 && qe<ae*.75 && ae-qe>.012 && error(q,samples)<.15)return q
+                }
+            }
+            return a.takeIf{error(it,samples)<.15}
+        }
+    }
+}
+
+/** Time-based adaptive low-pass filter; used only in cursor mode in this release. */
+class AdaptiveCursor {
+    private var previous:P?=null
+    private var time:Long?=null
+    fun reset(){previous=null;time=null}
+    fun update(raw:P,now:Long):P {
+        val p=raw.clamp();val old=previous;val last=time
+        val output=if(old==null || last==null || now<=last || now-last>250) p else {
+            val distance=p.distance(old)
+            val tau=if(distance<.035) .32 else if(distance<.12) .15 else .055
+            val alpha=1.0-exp(-(now-last)/1000.0/tau)
+            old*(1-alpha)+p*alpha
+        }
+        previous=output;time=now;return output
     }
 }
 

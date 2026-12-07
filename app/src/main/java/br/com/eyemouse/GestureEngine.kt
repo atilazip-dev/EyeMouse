@@ -9,6 +9,7 @@ data class ControlOutput(val point:P?, val progress:Double=0.0, val command:Comm
 /** Conservative bilateral closure followed by stable reopening; never click on a missing frame. */
 class GestureEngine(private val mode:ControlMode, dwellMs:Long=1000) {
     private val dwell=DwellEngine(dwellMs)
+    private val cursor=AdaptiveCursor()
     private var last:Long?=null
     private var stable:P?=null
     private var stableSince=0L
@@ -22,7 +23,7 @@ class GestureEngine(private val mode:ControlMode, dwellMs:Long=1000) {
     private var transitionSince:Long?=null
     private var centerSince:Long?=null
     fun interrupt(){
-        dwell.reset();last=null;stable=null;closedSince=null;reopenSince=null;candidate=null;edge=0;transitionSince=null;centerSince=null
+        dwell.reset();cursor.reset();last=null;stable=null;closedSince=null;reopenSince=null;candidate=null;edge=0;transitionSince=null;centerSince=null
         // Preserve scroll rearm and cooldown on tracking loss.
     }
     fun update(raw:P?, eyes:EyeState, now:Long, valid:Boolean=true):ControlOutput {
@@ -49,6 +50,7 @@ class GestureEngine(private val mode:ControlMode, dwellMs:Long=1000) {
             if(now-closedSince!!>1000)candidate=null
             return ControlOutput(candidate)
         }
+        if(mode==ControlMode.CURSOR)return ControlOutput(cursor.update(raw!!,now))
         val point=dwell.update(raw!!,now,mode==ControlMode.DWELL)?:return ControlOutput(null)
         if(mode==ControlMode.DWELL)return ControlOutput(point.p,point.progress,if(point.click)Command.TAP else Command.NONE)
         if(mode==ControlMode.BLINK){

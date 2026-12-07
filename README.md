@@ -1,15 +1,30 @@
-# EyeMouse Android — 0.3.0 (protótipo experimental)
+# EyeMouse Android — 0.4.0 (protótipo experimental)
 
 Aplicativo nativo Android para estimar o olhar através da câmera frontal, exibir um cursor de acessibilidade sobre outros aplicativos e, opcionalmente, enviar toques ou gestos de rolagem. Não é um mouse HID nem um produto clinicamente validado. Não precisa de root.
 
-## Estado verificável
+## Versão 0.4.0 — alinhamento visual e precisão
+
+O primeiro teste em aparelho real, relatado pelo usuário, confirmou movimentação do cursor, porém com baixa precisão e dificuldade em recuperar a posição da cabeça. Esta atualização introduz:
+
+- Prévia espelhada da câmera durante o alinhamento, calibração e recuperação de rastreamento. O painel inclui recorte ampliado dos olhos e marcações das íris estimadas pelo MediaPipe.
+- Referência inicial gravada após 700 ms de estabilidade, com indicação de centralização, distância e inclinação. A marca azul representa a geometria gravada; verde indica a geometria atual dentro dos limites; laranja, fora deles. A referência é relativa à sessão, não uma medição de pose 3D.
+- Quando a cabeça se desloca, o cursor e os gestos são suspensos. A prévia reaparece com instruções de reposicionamento. Não se perde a calibração por um deslocamento transitório; a recuperação é automática quando a geometria volta a ser compatível.
+- Opção de manter a câmera visível durante uso em modo somente cursor. Os quadros da prévia permanecem em memória, não são gravados nem enviados pelo aplicativo.
+- Nove pontos de ajuste e oito pontos independentes de verificação (17 no total). Ajuste quadrático regularizado somente quando validação cruzada sobre os pontos de treino indica vantagem sobre o modelo linear; o modelo precisa também passar pelos alvos independentes. Filtro adaptativo em modo cursor.
+- Diagnóstico local do último erro RMS e pior erro normalizados. Gestos só são habilitados quando RMS <= 6% e pior erro <= 10%; a tolerância de aprovação do cursor continua mais ampla. Limites experimentais, não garantias de segurança ou de precisão física.
+- As melhorias precisam de teste em aparelho real; a compilação e a suíte ampliada serão verificadas no GitHub Actions. A versão anterior 0.3.0 teve build e teste automatizado concluídos com sucesso. Não há ainda resultado físico da 0.4.0.
+
+Para testar: selecione somente cursor e marque a opção de prévia contínua se desejar comparar o olho com o cursor. Após alinhamento, acompanhe os alvos amarelos. Desloque a cabeça levemente e retorne sobre a marca azul seguindo as instruções. Anote o diagnóstico de precisão e se a recuperação funciona. APK de debug pode exigir remover a versão antiga se a chave de assinatura do executor mudou (isso apaga dados locais e exige reativar permissões).
+
+## Histórico da versão 0.3.0
+
 
 - Implementados em código: captura CameraX, modelo MediaPipe Face Landmarker, extração binocular de características, calibração por nove alvos e quatro alvos independentes de validação, transformação afim, suavização, cursor sobreposto, clique por fixação opcional, serviço de câmera em primeiro plano e comandos de interrupção.
 - Executados: 35 testes JVM sintéticos do motor matemático (`tests/results.txt`).
 - Não executados: compilação Gradle/Android, download do modelo, testes instrumentados, instalação, medição de precisão ou teste com câmera real. O ambiente de criação não possui Android SDK/Gradle e não conseguiu resolver o endereço do servidor do modelo. Não há APK neste pacote.
 - A integração Android ainda pode exigir correções de compilação ou de compatibilidade com o dispositivo.
 
-## Novidades da versão 0.3.0
+## Recursos introduzidos na versão 0.3.0
 
 - Quatro modos exclusivos: somente cursor (padrão), clique por fixação (1, 1,5 ou 2 s), clique por fechamento bilateral voluntário e rolagem vertical.
 - Clique por fechamento: olhar estável por 400 ms, fechamento bilateral de 450–1000 ms, reabertura estável por 180 ms no mesmo alvo; intervalo mínimo de 1500 ms. Não é uma detecção clínica de intenção. Transições ambíguas longas, oclusão ou falta de frames cancelam a ação; piscadas naturais simuladas não disparam cliques.
