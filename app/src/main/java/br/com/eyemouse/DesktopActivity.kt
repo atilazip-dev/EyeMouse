@@ -12,6 +12,7 @@ import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
@@ -155,16 +156,16 @@ class DesktopActivity:ComponentActivity(){
             },ContextCompat.getMainExecutor(this@DesktopActivity))
         }
         private fun analyze(frame:ImageProxy){
-            var source:Bitmap?=null;var rotated:Bitmap?=null
+            var source:Bitmap?=null;var rotated:Bitmap?=null;var mpImage:MPImage?=null
             try{
                 if(closed)return
                 val now=SystemClock.elapsedRealtime()
                 val b=frame.toBitmap();source=b
                 val matrix=Matrix().apply{postRotate(frame.imageInfo.rotationDegrees.toFloat())}
                 val r=Bitmap.createBitmap(b,0,0,b.width,b.height,matrix,true);rotated=r
-                val mp=BitmapImageBuilder(r).build()
+                val mp=BitmapImageBuilder(r).build();mpImage=mp
                 timestamp=maxOf(now,timestamp+1)
-                val result=try{detector?.detectForVideo(mp,timestamp)}finally{mp.close()}
+                val result=detector?.detectForVideo(mp,timestamp)
                 val aspect=r.height.toDouble()/r.width
                 val points=result?.faceLandmarks()?.singleOrNull()?.map{P(it.x().toDouble(),it.y().toDouble()*aspect)}
                 val pose=points?.let{FacePose.from(it)}
@@ -209,7 +210,13 @@ class DesktopActivity:ComponentActivity(){
                     }
                 }
             }catch(e:Exception){fail("Falha na câmera: ${e.message}")}
-            finally{if(rotated!==source)rotated?.recycle();source?.recycle();frame.close()}
+            finally{
+                try{mpImage?.close()}finally{
+                    if(rotated!==source && rotated?.isRecycled==false)rotated?.recycle()
+                    if(source?.isRecycled==false)source?.recycle()
+                    frame.close()
+                }
+            }
         }
         private fun fail(msg:String){main.post{if(session===this && !closed){status.text=msg;this@DesktopActivity.stop()}}}
         fun stop(){

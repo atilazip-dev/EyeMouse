@@ -13,6 +13,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
@@ -112,7 +113,7 @@ class TrackingService:LifecycleService(){
         },ContextCompat.getMainExecutor(this))
     }
     private fun analyze(frame:ImageProxy){
-        var bitmap:Bitmap?=null;var rotated:Bitmap?=null
+        var bitmap:Bitmap?=null;var rotated:Bitmap?=null;var mpImage:MPImage?=null
         try{
             if(closing)return
             val epoch=captureGeneration
@@ -121,8 +122,9 @@ class TrackingService:LifecycleService(){
             val matrix=Matrix().apply{postRotate(frame.imageInfo.rotationDegrees.toFloat())}
             val r=Bitmap.createBitmap(b,0,0,b.width,b.height,matrix,true);rotated=r
             val timestamp=maxOf(captured,lastTimestamp+1);lastTimestamp=timestamp
-            val image=BitmapImageBuilder(r).build()
-            val result=try{detector?.detectForVideo(image,timestamp)}finally{image.close()}
+            // Keep MediaPipe bitmap alive until the independent preview has been created.
+            val image=BitmapImageBuilder(r).build();mpImage=image
+            val result=detector?.detectForVideo(image,timestamp)
             val aspect=r.height.toDouble()/r.width
             val points=result?.faceLandmarks()?.singleOrNull()?.map{P(it.x().toDouble(),it.y().toDouble()*aspect)}
             val observation=points?.let{ l -> FacePose.from(l)?.let{p -> FrameObservation(EyeFeatures.extract(l),p,EyeFeatures.state(l))}}
@@ -130,12 +132,19 @@ class TrackingService:LifecycleService(){
             var preview:GuideFrame?=null
             if(previewWanted && captured-lastPreviewAt>=140){
                 val w=minOf(r.width,480);val h=(w*aspect).toInt().coerceAtLeast(1)
-                val thumb=if(w==r.width && h==r.height)r.copy(Bitmap.Config.ARGB_8888,false) else Bitmap.createScaledBitmap(r,w,h,true)
+                val scaled=Bitmap.createScaledBitmap(r,w,h,true)
+                val thumb=if(scaled===r)r.copy(Bitmap.Config.ARGB_8888,false) else scaled
                 if(thumb!=null){preview=GuideFrame(thumb,points,observation?.pose,aspect);lastPreviewAt=captured}
             }
             main.post{if(!closing && epoch==generation && SystemClock.elapsedRealtime()-captured<350)consume(observation,captured,aspect,preview)}
         }catch(e:Exception){main.post{if(!closing)fail("Erro de análise: ${e.message}")}}
-        finally{if(rotated!==bitmap)rotated?.recycle();bitmap?.recycle();frame.close()}
+        finally{
+            try{mpImage?.close()}finally{
+                if(rotated!==bitmap && rotated?.isRecycled==false)rotated?.recycle()
+                if(bitmap?.isRecycled==false)bitmap?.recycle()
+                frame.close()
+            }
+        }
     }
     private data class FrameObservation(val gaze:P?,val pose:FacePose,val eyes:EyeState)
     private fun consume(observation:FrameObservation?,now:Long,aspect:Double,preview:GuideFrame?){
