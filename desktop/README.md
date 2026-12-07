@@ -1,4 +1,4 @@
-# EyeMouse Desktop (0.5.2-desktop-alpha)
+# EyeMouse Desktop (0.6.0-desktop-alpha)
 
 Protótipo experimental gratuito de rastreamento ocular pelo celular para o computador. O Android estima a posição das íris com a câmera frontal e envia somente duas coordenadas normalizadas e um sinal de validade. O computador calibra essas coordenadas para o monitor. Não é uma emulação do SDK ou dispositivo Tobii; aplicações que aceitam o mouse do sistema podem ser testadas, mas aplicações que exigem o SDK Tobii precisarão de uma integração própria.
 
@@ -9,7 +9,7 @@ Protótipo experimental gratuito de rastreamento ocular pelo celular para o comp
 - Android SDK Platform-Tools (adb), disponível em https://developer.android.com/tools/releases/platform-tools.
 - Monitor principal, inicialmente apenas um monitor. Não requer root, servidor na internet, conta ou mensalidade.
 
-## Conexão
+## Conexão USB
 
 1. No Windows, extraia o pacote EyeMouse-Desktop-Windows e abra EyeMouse-Desktop.exe. Alternativamente, use o pacote EyeMouse-Desktop-source e execute `python eyemouse_desktop.py`. O executável experimental ainda não possui assinatura comercial.
 2. Ative as opções do desenvolvedor e a depuração USB no Android somente para um computador de confiança. Conecte o cabo e autorize a chave desse computador. No receptor, clique em **Preparar conexão USB**. O programa procura ADB no PATH ou na pasta platform-tools ao lado do executável. Se preferir, execute `adb devices` e `adb reverse tcp:8765 tcp:8765` manualmente. O botão recusa múltiplos aparelhos e não substitui encaminhamentos existentes para outros destinos.
@@ -20,11 +20,23 @@ Protótipo experimental gratuito de rastreamento ocular pelo celular para o comp
 7. Pressione F8 no teclado do Windows para interromper (mesmo fora da janela), ou use o botão Parar. Desconectar o celular, sair da tela Android ou perder rastreamento impede novos movimentos; após desconectar/reconectar, recalibre.
 8. Ao terminar, feche o programa, execute `adb reverse --remove tcp:8765` e desative a depuração USB se não precisar dela.
 
+## Conexão Bluetooth Classic (sem ADB)
+
+1. Ative Bluetooth no Windows e no Android e pareie os dois dispositivos nas configurações do sistema.
+2. Abra o receptor EyeMouse Desktop, copie o código mostrado e abra o modo computador no telefone. Toque em Conectar via Bluetooth, permita Dispositivos próximos no Android 12+ e escolha o computador pareado. O telefone anuncia o serviço EyeMouse SPP durante até 90 segundos.
+3. No Windows, abra Configurações > Bluetooth e dispositivos > Dispositivos > Mais configurações de Bluetooth > Portas COM. Adicione uma porta de **saída** para o telefone (serviço EyeMouse SPP/Serial Port), se ainda não existir. Se a porta não aparecer, confirme que o telefone está anunciando o serviço e que o adaptador suporta Bluetooth Classic/SPP. Recomece no celular caso o tempo expire.
+4. No receptor, clique Atualizar portas COM, selecione a porta de saída correspondente ao telefone e clique Conectar Bluetooth. Não selecione uma porta de outro equipamento. Se o pareamento falhar, verifique a porta e o código antes de repetir.
+5. Alinhe a cabeça e realize a calibração no monitor como no USB. Não é necessário ativar depuração USB para Bluetooth. Só um transporte de cada vez; para trocar, pare a sessão e recalibre.
+
+O Bluetooth utiliza RFCOMM autenticado do Android, verifica o endereço do PC escolhido e valida o código da sessão no receptor. O PC precisa suportar portas COM virtuais SPP. Não é Bluetooth LE nem perfil HID; requer o receptor EyeMouse. Compatibilidade com adaptadores e latência ainda não foram verificadas em aparelhos físicos.
+
+Para executar a partir do código-fonte, instale `python -m pip install pyserial==3.5`. O pacote Windows portátil inclui a dependência.
+
 ## Segurança e limitações
 
-O receptor escuta exclusivamente 127.0.0.1, com um código aleatório por execução, sem conexão pela internet. O Android declara permissão INTERNET para abrir o socket local usado no túnel adb. Não há envio de imagens ou gravação de quadros; o preview fica em memória. O canal não é criptografado pelo aplicativo e pressupõe computador e cabo confiáveis. Não exponha a porta para a rede. O APK de debug é experimental.
+O receptor escuta exclusivamente 127.0.0.1, com um código aleatório por execução, sem conexão pela internet. O Android declara permissão INTERNET para abrir o socket local usado no túnel adb. Não há envio de imagens ou gravação de quadros; o preview fica em memória. USB usa o túnel local ADB sem criptografia adicional; Bluetooth usa o socket RFCOMM seguro do Android. Ambos pressupõem dispositivos confiáveis. Não exponha a porta para a rede. O APK de debug é experimental.
 
-A detecção usa luz visível e referências faciais; não há garantia de precisão clínica, equivalência com rastreadores infravermelhos ou adequação para ELA. Teste com um acompanhante, preserve um meio independente de comunicação e controle, e não use como único meio de acesso até validação individual. O pacote portátil não é um instalador. Esta versão não contém controle por fixação, cliques, SDK Tobii ou conexão Wi-Fi.
+A detecção usa luz visível e referências faciais; não há garantia de precisão clínica, equivalência com rastreadores infravermelhos ou adequação para ELA. Teste com um acompanhante, preserve um meio independente de comunicação e controle, e não use como único meio de acesso até validação individual. O pacote portátil não é um instalador. Esta versão não contém controle por fixação, cliques, SDK Tobii ou conexão Wi-Fi (planejada com autenticação e criptografia).
 
 ## Testes
 

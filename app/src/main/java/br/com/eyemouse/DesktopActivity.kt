@@ -1,6 +1,12 @@
 package br.com.eyemouse
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
+import android.os.Build
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.os.*
@@ -16,56 +22,96 @@ import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import java.io.Closeable
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.*
 
-/** USB transport through adb reverse. Only numerical gaze data; no images or commands. */
-internal class DesktopLink(private val token:String,private val status:(String,Boolean)->Unit){
+/** Same numerical stream over USB or authenticated Bluetooth Classic SPP. */
+@SuppressLint("MissingPermission")
+internal class DesktopLink(
+    private val token:String,
+    private val bluetooth:BluetoothDevice?,
+    private val manager:BluetoothManager?,
+    private val status:(String,Boolean)->Unit
+){
     private data class Sample(val gaze:P?,val timestamp:Long)
     private val closed=AtomicBoolean(false)
     private val latest=AtomicReference<Sample?>(null)
-    @Volatile private var socket:Socket?=null
-    private val thread=Thread({run()},"EyeMouse-USB")
+    @Volatile private var connection:Closeable?=null
+    @Volatile private var server:BluetoothServerSocket?=null
+    private val timer=Executors.newSingleThreadScheduledExecutor()
+    private val thread=Thread({run()},"EyeMouse-link")
+    private val transport get()=if(bluetooth==null)"USB" else "Bluetooth"
     fun start(){thread.start()}
     fun sample(gaze:P?,timestamp:Long){
         if(!closed.get())latest.set(Sample(gaze?.takeIf{it.finite()},timestamp))
     }
     fun close(){
-        closed.set(true);latest.set(null);runCatching{socket?.close()};thread.interrupt()
+        closed.set(true);latest.set(null)
+        runCatching{server?.close()};runCatching{connection?.close()}
+        timer.shutdownNow();thread.interrupt()
     }
     private fun run(){
-        try {
-            Socket().use { s ->
-                socket=s
-                if(closed.get())return
-                s.connect(InetSocketAddress("127.0.0.1",8765),3000)
-                s.soTimeout=3000;s.tcpNoDelay=true
-                val writer=s.getOutputStream().bufferedWriter(Charsets.UTF_8)
-                writer.write("{\"v\":1,\"token\":\"$token\"}\n");writer.flush()
-                val response=s.getInputStream().bufferedReader(Charsets.UTF_8).readLine()
-                check(response=="OK"){"Pareamento recusado"}
-                status("USB conectado. Calibre no monitor.",true)
-                var lastSent=0L
-                while(!closed.get()){
-                    val now=SystemClock.elapsedRealtime()
-                    val sample=latest.getAndSet(null)
-                    if(sample!=null || now-lastSent>=280){
-                        val p=sample?.takeIf{now-it.timestamp in 0L..250L}?.gaze?.takeIf{abs(it.x)<=.65 && abs(it.y)<=.5}
-                        val msg=if(p==null) "{\"valid\":false}\n" else String.format(Locale.US,"{\"valid\":true,\"x\":%.8f,\"y\":%.8f}\n",p.x,p.y)
-                        writer.write(msg);writer.flush();lastSent=now
-                    }
-                    Thread.sleep(40)
+        try{
+            if(bluetooth==null){
+                Socket().use{s->
+                    connection=s
+                    if(closed.get())return
+                    s.connect(InetSocketAddress("127.0.0.1",8765),3000)
+                    s.soTimeout=3000;s.tcpNoDelay=true
+                    exchange(s.getInputStream(),s.getOutputStream())
+                }
+            }else{
+                val adapter=manager?.adapter?:error("Bluetooth indisponível")
+                check(adapter.isEnabled){"Ative o Bluetooth"}
+                check(bluetooth.bondState==BluetoothDevice.BOND_BONDED){"Pareie o computador antes"}
+                val listener=adapter.listenUsingRfcommWithServiceRecord("EyeMouse SPP",UUID.fromString("00001101-0000-1000-8000-00805f9b34fb"))
+                server=listener
+                val peer=try{
+                    if(closed.get())return
+                    listener.accept(90000)
+                }finally{listener.close();server=null}
+                peer.use { s ->
+                    connection=s
+                    if(closed.get())return
+                    check(s.remoteDevice.address==bluetooth.address){"Computador Bluetooth diferente do selecionado"}
+                    exchange(s.inputStream,s.outputStream)
                 }
             }
-        } catch(e:Exception) {
-            if(!closed.get())status("USB desconectado. Confira o código e o adb reverse.",false)
-        } finally {
-            socket=null
+        }catch(e:Exception){
+            if(!closed.get())status("$transport: "+(e.message?:"conexão interrompida"),false)
+        }finally{
+            connection=null;timer.shutdownNow()
+        }
+    }
+    private fun exchange(input:InputStream,output:OutputStream){
+        val timeout=timer.schedule({runCatching{connection?.close()}},10,TimeUnit.SECONDS)
+        val writer=output.bufferedWriter(Charsets.UTF_8)
+        try{
+            writer.write("{\"v\":1,\"token\":\"$token\"}\n");writer.flush()
+            // Bound the peer reply rather than accepting an unbounded line.
+            check(input.read()==79 && input.read()==75 && input.read()==10){"Pareamento recusado"}
+        }finally{timeout.cancel(false)}
+        status("$transport conectado. Calibre no monitor.",true)
+        var lastSent=0L
+        while(!closed.get()){
+            val now=SystemClock.elapsedRealtime()
+            val sample=latest.getAndSet(null)
+            if(sample!=null || now-lastSent>=280){
+                val p=sample?.takeIf{now-it.timestamp in 0L..250L}?.gaze?.takeIf{abs(it.x)<=.65 && abs(it.y)<=.5}
+                val msg=if(p==null) "{\"valid\":false}\n" else String.format(Locale.US,"{\"valid\":true,\"x\":%.8f,\"y\":%.8f}\n",p.x,p.y)
+                writer.write(msg);writer.flush();lastSent=now
+            }
+            Thread.sleep(40)
         }
     }
 }
@@ -77,6 +123,7 @@ class DesktopActivity:ComponentActivity(){
     private lateinit var hint:TextView
     private lateinit var image:ImageView
     private var session:Session?=null
+    private var pendingBluetooth=false
     private val main=Handler(Looper.getMainLooper())
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
@@ -89,29 +136,51 @@ class DesktopActivity:ComponentActivity(){
         root.addView(label("Posicione o celular abaixo do monitor, com a câmera voltada para seu rosto. Não olhe para os alvos no celular: calibre no computador.",14f))
         token=EditText(this).apply{hint="Código exibido no computador";isSingleLine=true}
         root.addView(token)
-        root.addView(button("Conectar via USB"){begin()})
+        root.addView(button("Conectar via USB"){begin(false)})
+        root.addView(button("Conectar via Bluetooth"){begin(true)})
         root.addView(button("Parar / reposicionar"){stop();status.text="Parado. Reconecte e recalibre no monitor."})
-        status=label("Aguardando conexão USB.",15f);root.addView(status)
+        status=label("Escolha USB ou Bluetooth.",15f);root.addView(status)
         hint=label("A câmera ficará ativa apenas durante esta tela.",15f);root.addView(hint)
         image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;scaleX=-1f;setBackgroundColor(Color.rgb(16,25,35))}
         root.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
     }
-    private fun begin(){
+    @SuppressLint("MissingPermission")
+    private fun begin(useBluetooth:Boolean){
         if(session!=null)return
+        pendingBluetooth=useBluetooth
         val code=token.text.toString().trim().lowercase(Locale.US)
         if(!code.matches(Regex("[0-9a-f]{8}"))){status.text="Informe os oito caracteres do computador.";return}
-        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),7);return}
-        val s=Session(code);session=s;status.text="Conectando...";s.start()
+        val permissions=mutableListOf(Manifest.permission.CAMERA)
+        if(useBluetooth && Build.VERSION.SDK_INT>=31)permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
+        val missing=permissions.filter{checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED}
+        if(missing.isNotEmpty()){requestPermissions(missing.toTypedArray(),7);return}
+        if(!useBluetooth){launch(code,null);return}
+        val adapter=getSystemService(BluetoothManager::class.java)?.adapter
+        if(adapter==null || !adapter.isEnabled){status.text="Ative o Bluetooth e pareie o PC nas configurações.";return}
+        val devices=adapter.bondedDevices.sortedBy{it.name?:it.address}
+        if(devices.isEmpty()){status.text="Pareie primeiro o computador nas configurações Bluetooth.";return}
+        android.app.AlertDialog.Builder(this).setTitle("Escolha o computador pareado")
+            .setItems(devices.map{(it.name?: "Dispositivo")+" • "+it.address}.toTypedArray()){_,i->launch(code,devices[i])}
+            .setNegativeButton("Cancelar",null).show()
+    }
+    private fun launch(code:String,device:BluetoothDevice?){
+        if(session!=null)return
+        val s=Session(code,device);session=s
+        status.text=if(device==null)"Conectando por USB..." else "Aguardando PC Bluetooth: abra a porta COM de saída no Windows."
+        s.start()
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==7 && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)begin()
+        if(requestCode==7){
+            if(grantResults.isNotEmpty() && grantResults.all{it==PackageManager.PERMISSION_GRANTED})begin(pendingBluetooth)
+            else status.text="Autorize câmera e dispositivos próximos para o modo escolhido."
+        }
     }
     private fun stop(){val s=session;session=null;s?.stop();image.setImageDrawable(null);hint.text="Câmera parada."}
     override fun onPause(){stop();status.text="Parado. Reconecte para usar o computador.";super.onPause()}
     override fun onDestroy(){stop();super.onDestroy()}
-    private inner class Session(code:String){
+    private inner class Session(code:String,device:BluetoothDevice?){
         private val worker=Executors.newSingleThreadExecutor()
         @Volatile private var closed=false
         private var provider:ProcessCameraProvider?=null
@@ -120,7 +189,7 @@ class DesktopActivity:ComponentActivity(){
         private var previewAt=0L
         private val anchor=HeadAnchor()
         private var reference:FacePose?=null
-        private val link=DesktopLink(code){message,ok->
+        private val link=DesktopLink(code,device,getSystemService(BluetoothManager::class.java)){message,ok->
             main.post {
                 if(session===this && !closed){
                     status.text=message

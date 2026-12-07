@@ -1,4 +1,4 @@
-"""EyeMouse Desktop experimental receiver. USB/ADB loopback, no images or clicks."""
+"""EyeMouse Desktop experimental receiver. USB/ADB and Bluetooth SPP loopback, no images or clicks."""
 import ctypes
 from pathlib import Path
 import shutil
@@ -208,10 +208,60 @@ def prepare_usb(adb,run=subprocess.run):
 def fresh_sample(connected,frame,now):
     return connected and frame[3] is not None and 0<=now-frame[2]<=.35
 
+def serial_line(port,deadline,stopped):
+    """Read a bounded newline-delimited message across partial serial reads."""
+    data=bytearray()
+    while not stopped.is_set() and time.monotonic()<deadline:
+        chunk=port.read(1)
+        if not chunk:continue
+        data.extend(chunk)
+        if len(data)>256:raise ValueError("Mensagem Bluetooth grande demais")
+        if data[-1]==10:return bytes(data)
+    raise TimeoutError("Bluetooth sem dados recentes")
+
+class BluetoothBridge:
+    """Explicitly chosen outgoing SPP COM port; forward only to existing local receiver."""
+    def __init__(self,port,receiver_port,report,serial_factory=None):
+        self.stopped=threading.Event()
+        self.port=None;self.local=None
+        self.thread=threading.Thread(target=self.run,args=(port,receiver_port,report,serial_factory),daemon=True)
+    def start(self):self.thread.start()
+    def close(self):
+        self.stopped.set()
+        for obj in (self.port,self.local):
+            if obj is not None:
+                try:obj.close()
+                except (OSError,ValueError):pass
+    def run(self,port,receiver_port,report,serial_factory):
+        try:
+            if serial_factory is None:
+                from serial import Serial
+                serial_factory=Serial
+            with serial_factory(port,baudrate=115200,timeout=.10,write_timeout=1) as serial:
+                self.port=serial
+                if self.stopped.is_set():return
+                hello=serial_line(serial,time.monotonic()+10,self.stopped)
+                # Receiver checks the pairing token; no separate authentication bypass.
+                with socket.create_connection(("127.0.0.1",receiver_port),timeout=2) as local:
+                    self.local=local
+                    local.settimeout(2);local.sendall(hello)
+                    with local.makefile("rb") as reader:
+                        if reader.readline(16)!=b"OK\n":raise ValueError("Código incorreto ou USB em uso")
+                        serial.write(b"OK\n");serial.flush()
+                        report("Bluetooth conectado. Calibre no monitor.")
+                        while not self.stopped.is_set():
+                            line=serial_line(serial,time.monotonic()+1,self.stopped)
+                            local.sendall(line)
+        except (OSError,ValueError,ImportError) as e:
+            if not self.stopped.is_set():report("Bluetooth: "+str(e)[:240])
+        finally:
+            self.local=None;self.port=None
+
 def main():
     if sys.platform!="win32":
         raise SystemExit("O controle do mouse desta versão experimental exige Windows.")
     import tkinter as tk
+    from tkinter import ttk
     user32=ctypes.windll.user32
     try:ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except (AttributeError,OSError):
@@ -219,7 +269,7 @@ def main():
         except (AttributeError,OSError):pass
     width,height=user32.GetSystemMetrics(0),user32.GetSystemMetrics(1)
     root=tk.Tk();root.title("EyeMouse Desktop — experimental")
-    root.geometry("700x510+40+40")
+    root.geometry("720x660+40+40")
     try: receiver=Receiver()
     except OSError as e:
         from tkinter import messagebox
@@ -229,7 +279,7 @@ def main():
     home.pack(fill="both",expand=True)
     tk.Label(home,text="EyeMouse Desktop",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
-    tk.Label(home,text="Conecte o celular por USB, autorize a depuração e prepare a conexão abaixo.\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Esta versão move o cursor, sem cliques.",justify="left",wraplength=590).pack()
+    tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Esta versão move o cursor, sem cliques.",justify="left",wraplength=590).pack()
     status=tk.StringVar(value="Aguardando celular")
     tk.Label(home,textvariable=status,wraplength=590).pack(pady=12)
     usb_status=tk.StringVar(value="USB: configuração manual ou pelo botão")
@@ -254,6 +304,43 @@ def main():
             with usb_lock:usb_results.append(msg)
         threading.Thread(target=work,daemon=True).start()
     tk.Button(home,text="Preparar conexão USB",command=setup_usb).pack(pady=3)
+    bt_status=tk.StringVar(value="Bluetooth: pareie o celular e selecione a porta COM de saída.")
+    tk.Label(home,textvariable=bt_status,wraplength=630).pack(pady=4)
+    bt_port=ttk.Combobox(home,state="readonly",width=20)
+    bt_port.pack()
+    bridge=None
+    bt_events=[]
+    bt_lock=threading.Lock()
+    bt_generation=0
+    def refresh_ports():
+        try:
+            from serial.tools import list_ports
+            ports=sorted(p.device for p in list_ports.comports())
+            bt_port["values"]=ports
+            if bt_port.get() not in ports:bt_port.set("")
+        except (ImportError,OSError) as e:bt_status.set("Portas COM indisponíveis: "+str(e))
+    def disconnect_bt():
+        nonlocal bridge,bt_generation
+        bt_generation+=1
+        if bridge is not None:bridge.close();bridge=None
+        bt_status.set("Bluetooth desconectado.")
+    def connect_bt():
+        nonlocal bridge,bt_generation
+        if receiver.snapshot()[0]:
+            bt_status.set("Pare a conexão atual no celular antes de trocar o transporte.");return
+        port=bt_port.get()
+        if not port:
+            bt_status.set("Selecione a porta COM de saída Bluetooth do celular.");return
+        disconnect_bt();bt_generation+=1;generation=bt_generation
+        def report(msg):
+            with bt_lock:bt_events.append((generation,msg))
+        bridge=BluetoothBridge(port,receiver.port,report)
+        bt_status.set("Abrindo "+port+"...");bridge.start()
+    buttons=tk.Frame(home);buttons.pack(pady=4)
+    tk.Button(buttons,text="Atualizar portas COM",command=refresh_ports).pack(side="left")
+    tk.Button(buttons,text="Conectar Bluetooth",command=connect_bt).pack(side="left",padx=4)
+    tk.Button(buttons,text="Desconectar Bluetooth",command=disconnect_bt).pack(side="left")
+    refresh_ports()
     canvas=tk.Canvas(root,bg="#101923",highlightthickness=0,cursor="none")
     calibration=None;calibrating=False;active=False;model=None;session=None;lastseq=-1
     filt=CursorFilter()
@@ -287,6 +374,10 @@ def main():
         with usb_lock:
             if usb_results:
                 usb_status.set(usb_results.pop(0));usb_busy=False
+        with bt_lock:
+            while bt_events:
+                generation,msg=bt_events.pop(0)
+                if generation==bt_generation:bt_status.set(msg)
         if user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
         connected,frame=receiver.snapshot();sid,seq,received,p=frame
         now=time.monotonic();valid=fresh_sample(connected,frame,now)
@@ -323,7 +414,7 @@ def main():
                 else:filt.reset()
         root.after(20,tick)
     def close():
-        stop();receiver.close();root.destroy()
+        stop();disconnect_bt();receiver.close();root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
     root.after(20,tick);root.mainloop()
 

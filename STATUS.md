@@ -10,3 +10,6 @@
 - Mantida a branch main na versão 0.4.1, com build confirmado. A correção de vida útil das imagens está nas duas branches; novo teste físico permanece necessário.
 - Corrigida assinatura da função de permissões na ComponentActivity. Adicionado botão de preparação USB, validação de amostras recentes e mensagens de pausa. Pipeline Windows para executável portátil e testes. Não foram validados o executável nem a integração física neste momento.
 - Próxima etapa: consultar CI e validar APK e executável em hardware real; preservar modo cursor sem cliques. O modo desktop exige ADB oficial e autorização USB; não substitui SDK Tobii.
+
+## 0.6.0 — requisitos de transporte
+USB e Bluetooth Classic são obrigatórios; Wi-Fi é opcional. Transporte Bluetooth SPP seguro no Android e ponte serial COM no Windows, protocolo comum e código de sessão, com testes de ponte simulada. USB ADB preservado. Compatibilidade física, latência e descoberta SPP pendentes; Wi-Fi não implementado. A branch main continua preservada.

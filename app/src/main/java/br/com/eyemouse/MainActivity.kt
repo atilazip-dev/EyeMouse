@@ -23,8 +23,8 @@ class MainActivity : Activity() {
         fun text(s:String,size:Float)=TextView(this).apply {text=s;textSize=size;setPadding(0,8,0,16)}
         fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
         layout.addView(text("EyeMouse",32f))
-        layout.addView(text("Controle do celular e computador • Protótipo 0.5.2",18f))
-        layout.addView(button("Controlar computador (USB • experimental)") {
+        layout.addView(text("Controle do celular e computador • Protótipo 0.6.0",18f))
+        layout.addView(button("Controlar computador (USB / Bluetooth)") {
             stopService(Intent(this,TrackingService::class.java))
             startActivity(Intent(this,DesktopActivity::class.java))
         })

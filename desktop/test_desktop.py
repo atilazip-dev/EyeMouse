@@ -1,10 +1,12 @@
 import json
 import math
 import socket
+import threading
+import queue
 import time
 import unittest
 from subprocess import CompletedProcess
-from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device
+from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device, serial_line, BluetoothBridge
 
 def wait_until(predicate, timeout=2):
     end=time.monotonic()+timeout
@@ -73,6 +75,50 @@ class DesktopTests(unittest.TestCase):
         calls,run=fake("UsbFfs tcp:8765 tcp:9000")
         with self.assertRaises(RuntimeError):prepare_usb("adb",run)
         self.assertEqual(len(calls),2)
+    def test_serial_line_bounded(self):
+        class Port:
+            def __init__(self,data):self.data=bytearray(data)
+            def read(self,n):
+                b=bytes(self.data[:n]);del self.data[:n];return b
+        stop=threading.Event()
+        self.assertEqual(serial_line(Port(b'{"valid":false}\n'),time.monotonic()+1,stop),b'{"valid":false}\n')
+        with self.assertRaises(ValueError):serial_line(Port(b"x"*257+b"\n"),time.monotonic()+1,stop)
+        stop.set()
+        with self.assertRaises(TimeoutError):serial_line(Port(b""),time.monotonic()+1,stop)
+    def test_bluetooth_bridge_auth_and_samples(self):
+        class FakeSerial:
+            def __init__(self):
+                self.q=queue.Queue();self.sent=queue.Queue();self.closed=False
+            def __enter__(self):return self
+            def __exit__(self,*args):self.close()
+            def feed(self,data):
+                for b in data:self.q.put(bytes([b]))
+            def read(self,n):
+                if self.closed:raise OSError("closed")
+                try:return self.q.get(timeout=.01)
+                except queue.Empty:return b""
+            def write(self,data):self.sent.put(data);return len(data)
+            def flush(self):pass
+            def close(self):self.closed=True
+        r=Receiver(0);bridge=None
+        try:
+            bad=FakeSerial();bad.feed(b'{"v":1,"token":"wrong"}\n')
+            bridge=BluetoothBridge("COM9",r.port,lambda msg:None,lambda *a,**k:bad)
+            bridge.start();bridge.thread.join(timeout=3)
+            self.assertFalse(bridge.thread.is_alive());self.assertFalse(r.snapshot()[0])
+            self.assertTrue(bad.sent.empty())
+            good=FakeSerial();good.feed((json.dumps({"v":1,"token":r.code})+"\n").encode())
+            bridge=BluetoothBridge("COM9",r.port,lambda msg:None,lambda *a,**k:good)
+            bridge.start();self.assertEqual(good.sent.get(timeout=3),b"OK\n")
+            good.feed(b'{"valid":true,"x":0.12,"y":-0.1}\n')
+            wait_until(lambda:r.snapshot()[1][3]==(.12,-.1))
+            good.feed(b'{"valid":false}\n')
+            wait_until(lambda:r.snapshot()[1][3] is None)
+            bridge.close();bridge.thread.join(timeout=2)
+            wait_until(lambda:not r.snapshot()[0])
+        finally:
+            if bridge:bridge.close()
+            r.close()
     def test_auth_and_disconnect(self):
         r=Receiver(0)
         try:
