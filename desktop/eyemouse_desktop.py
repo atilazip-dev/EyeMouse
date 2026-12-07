@@ -1,5 +1,7 @@
 """EyeMouse Desktop experimental receiver. USB/ADB and Bluetooth SPP loopback, no images; optional standard mouse clicks."""
 import ctypes
+import base64
+from webcam_capture import Webcam, smoke
 from pathlib import Path
 import shutil
 import subprocess
@@ -352,8 +354,51 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.6.2",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.0 — Webcam",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
+    camera=None
+    source=tk.StringVar(value="Celular USB / Bluetooth")
+    cam_index=tk.StringVar(value="0")
+    cam_res=tk.StringVar(value="1280 × 720")
+    cam_backend=tk.StringVar(value="DirectShow")
+    cam_status=tk.StringVar(value="Câmera local desligada")
+    preview_label=tk.Label(home)
+    def snapshot():
+        if source.get()=="Webcam do PC":
+            return camera.snapshot() if camera else (False,(0,0,0.,None))
+        return receiver.snapshot()
+    def switch_camera():
+        nonlocal camera,model,calibration_result
+        stop();model=None;calibration_result=None
+        if camera:
+            camera.close()
+            if camera.thread.is_alive():
+                cam_status.set("Aguardando liberação da câmera; tente novamente.");return
+        disconnect_bt()
+        source.set("Webcam do PC")
+        w,h=map(int,cam_res.get().split(" × "))
+        camera=Webcam(int(cam_index.get()),w,h,cam_backend.get())
+        camera.start()
+        cam_status.set("Abrindo câmera; aguarde a prévia.")
+    def switch_phone():
+        nonlocal camera,model,calibration_result
+        stop();model=None;calibration_result=None
+        if camera:camera.close()
+        source.set("Celular USB / Bluetooth")
+        preview_label.configure(image="");preview_label.image=None
+        cam_status.set("Modo celular selecionado")
+    tk.Label(home,text="Fonte de rastreamento",font=("Segoe UI",12,"bold")).pack(pady=(8,2))
+    tk.Label(home,textvariable=source).pack()
+    row=tk.Frame(home);row.pack()
+    tk.Label(row,text="Câmera").pack(side="left")
+    ttk.Combobox(row,textvariable=cam_index,values=[str(i) for i in range(8)],state="readonly",width=4).pack(side="left",padx=4)
+    ttk.Combobox(row,textvariable=cam_res,values=["640 × 480","1280 × 720","1920 × 1080"],state="readonly",width=15).pack(side="left",padx=4)
+    ttk.Combobox(row,textvariable=cam_backend,values=["DirectShow","Media Foundation"],state="readonly",width=18).pack(side="left",padx=4)
+    row=tk.Frame(home);row.pack(pady=4)
+    tk.Button(row,text="Iniciar / trocar webcam",command=switch_camera).pack(side="left",padx=4)
+    tk.Button(row,text="Desligar webcam / usar celular",command=switch_phone).pack(side="left",padx=4)
+    tk.Label(home,textvariable=cam_status,wraplength=630).pack()
+    preview_label.pack()
     tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
     tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Modo minimalista: ponteiro real, sem painel sobre outros aplicativos.",justify="left",wraplength=590).pack()
     status=tk.StringVar(value="Aguardando celular")
@@ -365,6 +410,8 @@ def main():
     usb_busy=False
     def setup_usb():
         nonlocal usb_busy
+        if source.get()=="Webcam do PC":
+            usb_status.set("Selecione usar celular primeiro.");return
         if usb_busy:return
         adb=find_adb()
         if not adb:
@@ -402,6 +449,8 @@ def main():
         bt_status.set("Bluetooth desconectado.")
     def connect_bt():
         nonlocal bridge,bt_generation
+        if source.get()=="Webcam do PC":
+            bt_status.set("Selecione usar celular primeiro.");return
         if receiver.snapshot()[0]:
             bt_status.set("Pare a conexão atual no celular antes de trocar o transporte.");return
         port=bt_port.get()
@@ -442,20 +491,20 @@ def main():
         shell.pack(fill="both",expand=True);status.set("Pausado. Recalibre ou inicie novamente.")
     def start_calibration():
         nonlocal calibration,calibrating,active,model,session,lastseq,calibration_result
-        connected,frame=receiver.snapshot()
+        connected,frame=snapshot()
         if not connected or frame[3] is None or time.monotonic()-frame[2]>.35:
-            status.set("Alinhe o rosto no celular e aguarde a conexão.");return
+            status.set("Alinhe o rosto na câmera e aguarde a conexão.");return
         mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=-1
         shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
     def enable():
         nonlocal active,mouse,lastseq,filt
-        connected,frame=receiver.snapshot()
+        connected,frame=snapshot()
         if active:return
         if model is None or not connected or frame[0]!=session:
             status.set("Calibre novamente antes de controlar o mouse.");return
         if frame[3] is None or time.monotonic()-frame[2]>.35:
-            status.set("Alinhe o rosto no celular antes de iniciar.");return
+            status.set("Alinhe o rosto na câmera antes de iniciar.");return
         mode=modes[mouse_mode.get()]
         if mode!="cursor" and not click_quality(calibration_result):
             status.set("Precisão insuficiente para cliques oculares. Use somente ponteiro ou recalibre.");return
@@ -467,8 +516,9 @@ def main():
     tk.Button(home,text="2. Iniciar mouse minimalista",command=enable).pack(pady=3)
     tk.Button(home,text="Parar (F8)",command=stop).pack(pady=3)
     root.bind("<Escape>",lambda _:stop());root.bind("<F8>",lambda _:stop())
+    last_preview=None
     def tick():
-        nonlocal active,model,lastseq,calibrating,usb_busy,calibration_result
+        nonlocal active,model,lastseq,calibrating,usb_busy,calibration_result,last_preview
         with usb_lock:
             if usb_results:
                 usb_status.set(usb_results.pop(0));usb_busy=False
@@ -477,7 +527,15 @@ def main():
                 generation,msg=bt_events.pop(0)
                 if generation==bt_generation:bt_status.set(msg)
         if user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
-        connected,frame=receiver.snapshot();sid,seq,received,p=frame
+        if source.get()=="Webcam do PC" and camera:
+            camera.preview_enabled=not active and not calibrating
+            message,preview=camera.display()
+            cam_status.set(message)
+            if not active and not calibrating and preview is not None and preview is not last_preview:
+                last_preview=preview
+                img=tk.PhotoImage(data=base64.b64encode(preview).decode("ascii"))
+                preview_label.configure(image=img);preview_label.image=img
+        connected,frame=snapshot();sid,seq,received,p=frame
         now=time.monotonic();valid=fresh_sample(connected,frame,now)
         if (calibrating or active) and (not connected or sid!=session):
             stop();model=None;calibration_result=None;status.set("Conexão perdida. Recalibre após reconectar.")
@@ -497,10 +555,10 @@ def main():
                 x,y=target[0]*w,target[1]*h
                 canvas.create_oval(x-12,y-12,x+12,y+12,fill="#ffe05d",outline="")
                 canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
-                canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else "alinhe o rosto no celular"),fill="white",font=("Segoe UI",14))
+                canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else (camera.display()[0].split(" | ")[0] if source.get()=="Webcam do PC" and camera else "alinhe o rosto na câmera")),fill="white",font=("Segoe UI",14))
         elif active:
             if not valid:
-                filt.reset();mouse.interrupt();status.set("Rastreamento pausado — alinhe o rosto no celular. F8 para parar.")
+                filt.reset();mouse.interrupt();status.set("Rastreamento pausado — alinhe o rosto na câmera. F8 para parar.")
             elif seq!=lastseq:
                 lastseq=seq
                 q=project(model,p)
@@ -516,7 +574,7 @@ def main():
                         else:
                             command=mouse.update(q,(x,y),received)
                             if command is not None:
-                                still,current=receiver.snapshot()
+                                still,current=snapshot()
                                 if current[:2]==frame[:2] and fresh_sample(still,current,time.monotonic()) and not (user32.GetAsyncKeyState(0x77)&0x8000):
                                     if not send_mouse_click(user32,command):
                                         stop();status.set("Windows recusou o clique. Controle pausado.")
@@ -524,8 +582,19 @@ def main():
                     filt.reset();mouse.interrupt()
         root.after(20,tick)
     def close():
-        stop();disconnect_bt();receiver.close();root.destroy()
+        stop();disconnect_bt();
+        if camera:camera.close()
+        receiver.close();root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
     root.after(20,tick);root.mainloop()
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    if "--camera-smoke" in sys.argv:
+        # Frozen executable smoke test uses a file marker, no GUI or camera required.
+        marker=Path(sys.argv[sys.argv.index("--camera-smoke")+1])
+        try:
+            smoke();marker.write_text("OK",encoding="utf-8")
+        except Exception as e:
+            marker.write_text("ERROR: "+str(e),encoding="utf-8")
+            raise SystemExit(1)
+    else:main()
