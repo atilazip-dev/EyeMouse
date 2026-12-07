@@ -111,9 +111,10 @@ class Webcam:
         try:
             import cv2
             import mediapipe as mp
-            backend=cv2.CAP_DSHOW if self.backend=="DirectShow" else cv2.CAP_MSMF
+            backend={"DirectShow":cv2.CAP_DSHOW,"Media Foundation":cv2.CAP_MSMF,"V4L2":cv2.CAP_V4L2}[self.backend]
             cap=cv2.VideoCapture(self.index,backend)
             if not cap.isOpened():raise RuntimeError("Câmera indisponível. Teste outro índice ou backend.")
+            if self.backend=="V4L2":cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*"MJPG"))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH,self.width);cap.set(cv2.CAP_PROP_FRAME_HEIGHT,self.height)
             cap.set(cv2.CAP_PROP_FPS,30)
             anchor=Anchor();last_ms=0;last_preview=0;last=None;periods=[]

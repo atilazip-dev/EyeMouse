@@ -1,0 +1,40 @@
+name: EyeMouse Linux webcam experimental
+on:
+  push:
+    branches: [linux-webcam]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install X11 and webcam prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth x11-xserver-utils libgl1 python3-tk
+      - name: Install and check local runtime
+        run: bash desktop/install-linux.sh
+      - name: Unit tests
+        run: desktop/.venv/bin/python -m unittest discover -s desktop -v
+      - name: X11 pointer integration on virtual display
+        env:
+          XDG_SESSION_TYPE: x11
+        run: |
+          cd desktop
+          xvfb-run -a -s '-screen 0 1280x800x24' .venv/bin/python -c 'from linux_pointer import X11Pointer; p=X11Pointer(); assert p.SetCursorPos(200,150); q=p.root.query_pointer(); assert (q.root_x,q.root_y)==(200,150); assert not p.SetCursorPos(-1,0); p.GetAsyncKeyState(0x77); p.close()'
+      - name: Package Linux source installer
+        run: |
+          mkdir -p EyeMouse-Linux
+          cp desktop/*.py desktop/requirements-linux.txt desktop/install-linux.sh desktop/run-linux.sh desktop/LINUX.md EyeMouse-Linux/
+          tar -czf EyeMouse-Linux-0.7.1.tar.gz EyeMouse-Linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EyeMouse-Linux-source
+          path: EyeMouse-Linux-0.7.1.tar.gz
+          if-no-files-found: error

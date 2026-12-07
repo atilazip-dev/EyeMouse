@@ -326,20 +326,30 @@ class BluetoothBridge:
             self.local=None;self.port=None
 
 def main():
-    if sys.platform!="win32":
-        raise SystemExit("O controle do mouse desta versão experimental exige Windows.")
+    if sys.platform not in ("win32","linux"):
+        raise SystemExit("Sistema operacional não suportado.")
+    linux=sys.platform=="linux"
     import tkinter as tk
     from tkinter import ttk
-    user32=ctypes.windll.user32
-    try:ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except (AttributeError,OSError):
-        try:user32.SetProcessDPIAware()
-        except (AttributeError,OSError):pass
+    if linux:
+        from linux_pointer import X11Pointer
+        try:user32=X11Pointer()
+        except Exception as e:raise SystemExit("EyeMouse Linux: "+str(e))
+    else:
+        user32=ctypes.windll.user32
+        try:ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except (AttributeError,OSError):
+            try:user32.SetProcessDPIAware()
+            except (AttributeError,OSError):pass
     width,height=user32.GetSystemMetrics(0),user32.GetSystemMetrics(1)
     root=tk.Tk();root.title("EyeMouse Desktop — Átila Haber")
     root.geometry(f"740x{min(780,max(480,height-110))}+20+20")
     root.minsize(600,440)
-    try: receiver=Receiver()
+    class LocalOnly:
+        code="não necessário"
+        def snapshot(self):return False,(0,0,0.,None)
+        def close(self):pass
+    try: receiver=LocalOnly() if linux else Receiver()
     except OSError as e:
         from tkinter import messagebox
         messagebox.showerror("EyeMouse","Não foi possível abrir a porta local: "+str(e))
@@ -354,18 +364,18 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.0 — Webcam",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.1 — Webcam",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     camera=None
-    source=tk.StringVar(value="Celular USB / Bluetooth")
+    source=tk.StringVar(value="Webcam do PC" if linux else "Celular USB / Bluetooth")
     cam_index=tk.StringVar(value="0")
     cam_res=tk.StringVar(value="1280 × 720")
-    cam_backend=tk.StringVar(value="DirectShow")
+    cam_backend=tk.StringVar(value="V4L2" if linux else "DirectShow")
     cam_status=tk.StringVar(value="Câmera local desligada")
     preview_label=tk.Label(home)
     def snapshot():
         if source.get()=="Webcam do PC":
-            return camera.snapshot() if camera else (False,(0,0,0.,None))
+            return camera.snapshot() if camera and not camera.stopped.is_set() else (False,(0,0,0.,None))
         return receiver.snapshot()
     def switch_camera():
         nonlocal camera,model,calibration_result
@@ -377,34 +387,37 @@ def main():
         disconnect_bt()
         source.set("Webcam do PC")
         w,h=map(int,cam_res.get().split(" × "))
-        camera=Webcam(int(cam_index.get()),w,h,cam_backend.get())
+        device=cam_index.get()
+        camera=Webcam(int(device) if device.isdigit() else device,w,h,cam_backend.get())
         camera.start()
         cam_status.set("Abrindo câmera; aguarde a prévia.")
     def switch_phone():
         nonlocal camera,model,calibration_result
         stop();model=None;calibration_result=None
         if camera:camera.close()
-        source.set("Celular USB / Bluetooth")
+        source.set("Webcam do PC" if linux else "Celular USB / Bluetooth")
         preview_label.configure(image="");preview_label.image=None
-        cam_status.set("Modo celular selecionado")
+        cam_status.set("Câmera desligada" if linux else "Modo celular selecionado")
     tk.Label(home,text="Fonte de rastreamento",font=("Segoe UI",12,"bold")).pack(pady=(8,2))
     tk.Label(home,textvariable=source).pack()
     row=tk.Frame(home);row.pack()
     tk.Label(row,text="Câmera").pack(side="left")
-    ttk.Combobox(row,textvariable=cam_index,values=[str(i) for i in range(8)],state="readonly",width=4).pack(side="left",padx=4)
-    ttk.Combobox(row,textvariable=cam_res,values=["640 × 480","1280 × 720","1920 × 1080"],state="readonly",width=15).pack(side="left",padx=4)
-    ttk.Combobox(row,textvariable=cam_backend,values=["DirectShow","Media Foundation"],state="readonly",width=18).pack(side="left",padx=4)
+    ttk.Combobox(row,textvariable=cam_index,values=([str(p) for p in sorted(Path("/dev/v4l/by-id").glob("*video-index0"))]+[str(p) for p in sorted(Path("/dev").glob("video[0-9]*"))]+[str(i) for i in range(8)] if linux else [str(i) for i in range(8)]),state="readonly",width=24 if linux else 4).pack(side="left",padx=4)
+    ttk.Combobox(row,textvariable=cam_res,values=["640 × 480","1280 × 720","1920 × 1080","2560 × 1440"],state="readonly",width=15).pack(side="left",padx=4)
+    ttk.Combobox(row,textvariable=cam_backend,values=["V4L2"] if linux else ["DirectShow","Media Foundation"],state="readonly",width=18).pack(side="left",padx=4)
     row=tk.Frame(home);row.pack(pady=4)
     tk.Button(row,text="Iniciar / trocar webcam",command=switch_camera).pack(side="left",padx=4)
-    tk.Button(row,text="Desligar webcam / usar celular",command=switch_phone).pack(side="left",padx=4)
+    tk.Button(row,text="Desligar webcam" if linux else "Desligar webcam / usar celular",command=switch_phone).pack(side="left",padx=4)
     tk.Label(home,textvariable=cam_status,wraplength=630).pack()
     preview_label.pack()
-    tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
-    tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Modo minimalista: ponteiro real, sem painel sobre outros aplicativos.",justify="left",wraplength=590).pack()
-    status=tk.StringVar(value="Aguardando celular")
+    status=tk.StringVar(value="Selecione a webcam" if linux else "Aguardando celular")
     tk.Label(home,textvariable=status,wraplength=590).pack(pady=12)
+    phone_controls=tk.Frame(home)
+    if not linux:phone_controls.pack(fill="x")
+    tk.Label(phone_controls,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
+    tk.Label(phone_controls,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Modo minimalista: ponteiro real, sem painel sobre outros aplicativos.",justify="left",wraplength=590).pack()
     usb_status=tk.StringVar(value="USB: configuração manual ou pelo botão")
-    tk.Label(home,textvariable=usb_status,wraplength=630).pack(pady=4)
+    tk.Label(phone_controls,textvariable=usb_status,wraplength=630).pack(pady=4)
     usb_results=[]
     usb_lock=threading.Lock()
     usb_busy=False
@@ -426,10 +439,10 @@ def main():
                 msg="USB: "+str(e)
             with usb_lock:usb_results.append(msg)
         threading.Thread(target=work,daemon=True).start()
-    tk.Button(home,text="Preparar conexão USB",command=setup_usb).pack(pady=3)
+    tk.Button(phone_controls,text="Preparar conexão USB",command=setup_usb).pack(pady=3)
     bt_status=tk.StringVar(value="Bluetooth: pareie o celular e selecione a porta COM de saída.")
-    tk.Label(home,textvariable=bt_status,wraplength=630).pack(pady=4)
-    bt_port=ttk.Combobox(home,state="readonly",width=20)
+    tk.Label(phone_controls,textvariable=bt_status,wraplength=630).pack(pady=4)
+    bt_port=ttk.Combobox(phone_controls,state="readonly",width=20)
     bt_port.pack()
     bridge=None
     bt_events=[]
@@ -461,17 +474,18 @@ def main():
             with bt_lock:bt_events.append((generation,msg))
         bridge=BluetoothBridge(port,receiver.port,report)
         bt_status.set("Abrindo "+port+"...");bridge.start()
-    buttons=tk.Frame(home);buttons.pack(pady=4)
+    buttons=tk.Frame(phone_controls);buttons.pack(pady=4)
     tk.Button(buttons,text="Atualizar portas COM",command=refresh_ports).pack(side="left")
     tk.Button(buttons,text="Conectar Bluetooth",command=connect_bt).pack(side="left",padx=4)
     tk.Button(buttons,text="Desconectar Bluetooth",command=disconnect_bt).pack(side="left")
-    refresh_ports()
+    if not linux:refresh_ports()
     canvas=tk.Canvas(root,bg="#101923",highlightthickness=0,cursor="none")
     calibration=None;calibrating=False;active=False;model=None;session=None;lastseq=-1
     calibration_result=None
     mouse=MinimalMouse()
     mouse_mode=tk.StringVar(value='Somente ponteiro — outro aplicativo faz a seleção')
     modes={'Somente ponteiro — outro aplicativo faz a seleção':'cursor','Clique esquerdo por fixação':'left','Clique direito por fixação':'right'}
+    if linux:modes={next(iter(modes)):'cursor'}
     tk.Label(home,text='Mouse minimalista — escolha quem controla os cliques').pack(pady=(8,2))
     ttk.Combobox(home,textvariable=mouse_mode,values=list(modes),state='readonly',width=51).pack()
     dwell_time=tk.StringVar(value='1.5')
@@ -506,6 +520,8 @@ def main():
         if frame[3] is None or time.monotonic()-frame[2]>.35:
             status.set("Alinhe o rosto na câmera antes de iniciar.");return
         mode=modes[mouse_mode.get()]
+        if linux and mode!="cursor":
+            status.set("Linux alpha: somente ponteiro. Os cliques oculares ainda não foram habilitados.");return
         if mode!="cursor" and not click_quality(calibration_result):
             status.set("Precisão insuficiente para cliques oculares. Use somente ponteiro ou recalibre.");return
         mouse=MinimalMouse(mode,float(dwell_time.get()))
@@ -566,7 +582,7 @@ def main():
                     status.set("Mouse minimalista ativo. F8 para parar.")
                     x,y=filt.update(q,received)
                     if not user32.SetCursorPos(round(x*(width-1)),round(y*(height-1))):
-                        stop();status.set("O Windows não aceitou o movimento do cursor.")
+                        stop();status.set("O sistema não aceitou o movimento do cursor.")
                     else:
                         # Do not synthesize a click while another mouse button is held.
                         if any(user32.GetAsyncKeyState(k)&0x8000 for k in (1,2,4)):
@@ -584,7 +600,9 @@ def main():
     def close():
         stop();disconnect_bt();
         if camera:camera.close()
-        receiver.close();root.destroy()
+        receiver.close()
+        if linux:user32.close()
+        root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
     root.after(20,tick);root.mainloop()
 
