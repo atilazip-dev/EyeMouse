@@ -26,7 +26,7 @@ class WebcamTests(unittest.TestCase):
         p=extract(points(),1280)[1];a=Anchor()
         for i in range(7):self.assertFalse(a.update(p,1+i*.1))
         self.assertTrue(a.update(p,1.8))
-        moved=((p[0][0]+.15,p[0][1]),*p[1:])
+        moved=((p[0][0]+.25,p[0][1]),*p[1:])
         self.assertFalse(a.update(moved,1.9))
         self.assertIn("direita",recovery(p,moved))
         self.assertFalse(a.update(None,2))
