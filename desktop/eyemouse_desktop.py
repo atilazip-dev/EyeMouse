@@ -114,16 +114,19 @@ class Receiver:
 
 class Calibration:
     def __init__(self):
-        self.pairs=[];self.samples=[];self.since=None
+        self.pairs=[];self.samples=[];self.since=None;self.last_sample=None
         self.model=None;self.result=None;self.failure=None
     @property
     def target(self):
         return TARGETS[len(self.pairs)] if len(self.pairs)<len(TARGETS) and not self.failure else None
     def interrupt(self):
-        self.samples=[];self.since=None
+        self.samples=[];self.since=None;self.last_sample=None
     def feed(self,p,now):
         if self.target is None:return
         if p is None:self.interrupt();return
+        if self.last_sample is not None and (now<=self.last_sample or now-self.last_sample>.35):
+            self.interrupt()
+        self.last_sample=now
         if self.since is None:self.since=now
         elapsed=now-self.since
         if elapsed>=.65:self.samples.append(p)

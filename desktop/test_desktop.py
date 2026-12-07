@@ -21,12 +21,21 @@ class DesktopTests(unittest.TestCase):
     def test_calibration(self):
         cal=Calibration()
         for i,(x,y) in enumerate(TARGETS):
-            for j in range(23):
+            for j in range(30):
                 cal.feed(((x-.5)*.2,(y-.5)*.16),i*3+j*.1)
+                if len(cal.pairs)>i:break
+            self.assertEqual(len(cal.pairs),i+1)
         self.assertIsNone(cal.failure)
         self.assertIsNone(cal.target)
         self.assertLess(cal.result[0],1e-8)
         self.assertAlmostEqual(project(cal.model,(.06,-.032))[0],.8)
+    def test_gap_restarts_calibration_window(self):
+        cal=Calibration()
+        for j in range(12):cal.feed((.01,.02),j*.1)
+        cal.feed((.01,.02),3.0)
+        self.assertEqual(cal.since,3.0)
+        self.assertEqual(cal.samples,[])
+        self.assertEqual(len(cal.pairs),0)
     def test_degenerate_calibration(self):
         with self.assertRaises(ValueError):fit([((0,0),p) for p in TARGETS])
     def test_filter(self):
