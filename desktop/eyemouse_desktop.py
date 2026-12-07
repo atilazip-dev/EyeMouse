@@ -1,4 +1,4 @@
-"""EyeMouse Desktop experimental receiver. USB/ADB and Bluetooth SPP loopback, no images or clicks."""
+"""EyeMouse Desktop experimental receiver. USB/ADB and Bluetooth SPP loopback, no images; optional standard mouse clicks."""
 import ctypes
 from pathlib import Path
 import shutil
@@ -163,6 +163,61 @@ class CursorFilter:
         self.t=t
         return self.p
 
+class MinimalMouse:
+    """Explicit opt-in dwell click; cursor-only never emits a click."""
+    def __init__(self,mode="cursor",delay=1.5,radius=.025):
+        if mode not in ("cursor","left","right") or delay not in (1.,1.5,2.,3.):
+            raise ValueError("Modo ou tempo inválido")
+        self.mode=mode;self.delay=delay;self.radius=radius
+        self.anchor=None;self.since=None;self.last=None
+        self.latched=None;self.cooldown=0.
+    def interrupt(self):
+        self.anchor=None;self.since=None;self.last=None
+        # Preserve the anti-repeat latch during loss of tracking.
+    def update(self,raw,point,now):
+        if self.mode=="cursor":return None
+        if raw is None or point is None or not math.isfinite(now) or not all(math.isfinite(v) and 0<=v<=1 for v in (*raw,*point)):
+            self.interrupt();return None
+        if self.last is not None and (now<=self.last or now-self.last>.25):
+            self.interrupt()
+        self.last=now
+        if self.latched is not None:
+            if math.dist(raw,self.latched)>self.radius*2 and math.dist(point,self.latched)>self.radius*2:
+                self.latched=None
+            else:return None
+        if now<self.cooldown or math.dist(raw,point)>self.radius:
+            self.anchor=None;return None
+        if self.anchor is None or math.dist(raw,self.anchor)>self.radius or math.dist(point,self.anchor)>self.radius:
+            self.anchor=point;self.since=now;return None
+        if now-self.since>=self.delay:
+            self.latched=point;self.cooldown=now+1.;self.anchor=None
+            return self.mode
+        return None
+
+def click_quality(result):
+    return result is not None and len(result)==2 and all(math.isfinite(x) and x>=0 for x in result) and result[0]<=.06 and result[1]<=.10
+
+def send_mouse_click(user32,button):
+    """Windows SendInput paired button events, with release on partial failure."""
+    from ctypes import wintypes
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_=[("dx",wintypes.LONG),("dy",wintypes.LONG),("mouseData",wintypes.DWORD),
+                  ("dwFlags",wintypes.DWORD),("time",wintypes.DWORD),("dwExtraInfo",ctypes.c_size_t)]
+    class INPUTUNION(ctypes.Union):
+        _fields_=[("mi",MOUSEINPUT)]
+    class INPUT(ctypes.Structure):
+        _anonymous_=("u",)
+        _fields_=[("type",wintypes.DWORD),("u",INPUTUNION)]
+    if button not in ("left","right"):return False
+    down,up=(0x0002,0x0004) if button=="left" else (0x0008,0x0010)
+    def event(flag):return INPUT(0,INPUTUNION(mi=MOUSEINPUT(0,0,0,flag,0,0)))
+    events=(INPUT*2)(event(down),event(up))
+    sent=user32.SendInput(2,events,ctypes.sizeof(INPUT))
+    if sent==1:
+        release=(INPUT*1)(event(up))
+        user32.SendInput(1,release,ctypes.sizeof(INPUT))
+    return sent==2
+
 def find_adb():
     """Use only an explicitly installed/bundled platform-tools executable."""
     name="adb.exe" if sys.platform=="win32" else "adb"
@@ -268,18 +323,28 @@ def main():
         try:user32.SetProcessDPIAware()
         except (AttributeError,OSError):pass
     width,height=user32.GetSystemMetrics(0),user32.GetSystemMetrics(1)
-    root=tk.Tk();root.title("EyeMouse Desktop — experimental")
-    root.geometry("720x660+40+40")
+    root=tk.Tk();root.title("EyeMouse Desktop — Átila Haber")
+    root.geometry(f"740x{min(780,max(480,height-110))}+20+20")
+    root.minsize(600,440)
     try: receiver=Receiver()
     except OSError as e:
         from tkinter import messagebox
         messagebox.showerror("EyeMouse","Não foi possível abrir a porta local: "+str(e))
         root.destroy();return
-    home=tk.Frame(root,padx=18,pady=18)
-    home.pack(fill="both",expand=True)
-    tk.Label(home,text="EyeMouse Desktop",font=("Segoe UI",20,"bold")).pack()
+    shell=tk.Frame(root)
+    shell.pack(fill="both",expand=True)
+    scroll=tk.Canvas(shell,highlightthickness=0)
+    bar=ttk.Scrollbar(shell,orient="vertical",command=scroll.yview)
+    scroll.configure(yscrollcommand=bar.set)
+    bar.pack(side="right",fill="y");scroll.pack(side="left",fill="both",expand=True)
+    home=tk.Frame(scroll,padx=18,pady=12)
+    window=scroll.create_window((0,0),window=home,anchor="nw")
+    home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
+    scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
+    tk.Label(home,text="EyeMouse Desktop 0.6.1",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     tk.Label(home,text="Código de pareamento: "+receiver.code,font=("Consolas",20)).pack(pady=10)
-    tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Esta versão move o cursor, sem cliques.",justify="left",wraplength=590).pack()
+    tk.Label(home,text="Escolha USB (ADB) ou Bluetooth (porta COM de saída pareada).\nAbra o modo computador no celular e informe o código.\nF8 = parar globalmente. Modo minimalista: ponteiro real, sem painel sobre outros aplicativos.",justify="left",wraplength=590).pack()
     status=tk.StringVar(value="Aguardando celular")
     tk.Label(home,textvariable=status,wraplength=590).pack(pady=12)
     usb_status=tk.StringVar(value="USB: configuração manual ou pelo botão")
@@ -343,34 +408,52 @@ def main():
     refresh_ports()
     canvas=tk.Canvas(root,bg="#101923",highlightthickness=0,cursor="none")
     calibration=None;calibrating=False;active=False;model=None;session=None;lastseq=-1
+    calibration_result=None
+    mouse=MinimalMouse()
+    mouse_mode=tk.StringVar(value='Somente ponteiro — outro aplicativo faz a seleção')
+    modes={'Somente ponteiro — outro aplicativo faz a seleção':'cursor','Clique esquerdo por fixação':'left','Clique direito por fixação':'right'}
+    tk.Label(home,text='Mouse minimalista — escolha quem controla os cliques').pack(pady=(8,2))
+    ttk.Combobox(home,textvariable=mouse_mode,values=list(modes),state='readonly',width=51).pack()
+    dwell_time=tk.StringVar(value='1.5')
+    row=tk.Frame(home);row.pack(pady=2)
+    tk.Label(row,text='Fixação (segundos):').pack(side='left')
+    ttk.Combobox(row,textvariable=dwell_time,values=['1','1.5','2','3'],state='readonly',width=6).pack(side='left')
+    tk.Label(home,text='Botões físicos continuam funcionando. Se outro app gera cliques, use somente ponteiro.',wraplength=630).pack()
     filt=CursorFilter()
     def stop():
         nonlocal calibrating,active
-        active=False;calibrating=False;filt.reset()
-        canvas.pack_forget();root.attributes("-fullscreen",False)
-        home.pack(fill="both",expand=True);status.set("Pausado. Recalibre ou inicie novamente.")
+        active=False;calibrating=False;filt.reset();mouse.interrupt()
+        canvas.pack_forget();root.attributes("-fullscreen",False);root.deiconify()
+        shell.pack(fill="both",expand=True);status.set("Pausado. Recalibre ou inicie novamente.")
     def start_calibration():
-        nonlocal calibration,calibrating,active,model,session,lastseq
+        nonlocal calibration,calibrating,active,model,session,lastseq,calibration_result
         connected,frame=receiver.snapshot()
         if not connected or frame[3] is None or time.monotonic()-frame[2]>.35:
             status.set("Alinhe o rosto no celular e aguarde a conexão.");return
-        calibration=Calibration();calibrating=True;active=False;model=None;session=frame[0];lastseq=-1
-        home.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
+        mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=-1
+        shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
     def enable():
-        nonlocal active
+        nonlocal active,mouse,lastseq
         connected,frame=receiver.snapshot()
+        if active:return
         if model is None or not connected or frame[0]!=session:
             status.set("Calibre novamente antes de controlar o mouse.");return
         if frame[3] is None or time.monotonic()-frame[2]>.35:
             status.set("Alinhe o rosto no celular antes de iniciar.");return
-        filt.reset();active=True;status.set("Cursor ativo. F8 para parar.")
+        mode=modes[mouse_mode.get()]
+        if mode!="cursor" and not click_quality(calibration_result):
+            status.set("Precisão insuficiente para cliques oculares. Use somente ponteiro ou recalibre.");return
+        mouse=MinimalMouse(mode,float(dwell_time.get()))
+        filt.reset();lastseq=frame[1];active=True
+        status.set("Mouse minimalista ativo. F8 para parar.")
+        root.iconify()
     tk.Button(home,text="1. Calibrar no monitor",command=start_calibration).pack(pady=3)
-    tk.Button(home,text="2. Iniciar cursor",command=enable).pack(pady=3)
+    tk.Button(home,text="2. Iniciar mouse minimalista",command=enable).pack(pady=3)
     tk.Button(home,text="Parar (F8)",command=stop).pack(pady=3)
     root.bind("<Escape>",lambda _:stop());root.bind("<F8>",lambda _:stop())
     def tick():
-        nonlocal active,model,lastseq,calibrating,usb_busy
+        nonlocal active,model,lastseq,calibrating,usb_busy,calibration_result
         with usb_lock:
             if usb_results:
                 usb_status.set(usb_results.pop(0));usb_busy=False
@@ -382,7 +465,7 @@ def main():
         connected,frame=receiver.snapshot();sid,seq,received,p=frame
         now=time.monotonic();valid=fresh_sample(connected,frame,now)
         if (calibrating or active) and (not connected or sid!=session):
-            stop();model=None;status.set("Conexão perdida. Recalibre após reconectar.")
+            stop();model=None;calibration_result=None;status.set("Conexão perdida. Recalibre após reconectar.")
         if calibrating:
             if not valid:calibration.interrupt()
             elif seq!=lastseq:calibration.feed(p,received);lastseq=seq
@@ -392,7 +475,7 @@ def main():
                 stop()
                 if calibration.failure:status.set(calibration.failure)
                 else:
-                    model=calibration.model
+                    model=calibration.model;calibration_result=calibration.result
                     rms,worst=calibration.result
                     status.set(f"Calibrado: RMS {rms*100:.1f}% | pior {worst*100:.1f}%. Clique em iniciar cursor.")
             else:
@@ -402,16 +485,28 @@ def main():
                 canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else "alinhe o rosto no celular"),fill="white",font=("Segoe UI",14))
         elif active:
             if not valid:
-                filt.reset();status.set("Rastreamento pausado — alinhe o rosto no celular. F8 para parar.")
+                filt.reset();mouse.interrupt();status.set("Rastreamento pausado — alinhe o rosto no celular. F8 para parar.")
             elif seq!=lastseq:
                 lastseq=seq
                 q=project(model,p)
                 if all(math.isfinite(v) and -.20<=v<=1.20 for v in q):
-                    status.set("Cursor ativo. F8 para parar.")
+                    status.set("Mouse minimalista ativo. F8 para parar.")
                     x,y=filt.update(q,received)
                     if not user32.SetCursorPos(round(x*(width-1)),round(y*(height-1))):
                         stop();status.set("O Windows não aceitou o movimento do cursor.")
-                else:filt.reset()
+                    else:
+                        # Do not synthesize a click while another mouse button is held.
+                        if any(user32.GetAsyncKeyState(k)&0x8000 for k in (1,2,4)):
+                            mouse.interrupt()
+                        else:
+                            command=mouse.update(q,(x,y),received)
+                            if command is not None:
+                                still,current=receiver.snapshot()
+                                if current[:2]==frame[:2] and fresh_sample(still,current,time.monotonic()) and not (user32.GetAsyncKeyState(0x77)&0x8000):
+                                    if not send_mouse_click(user32,command):
+                                        stop();status.set("Windows recusou o clique. Controle pausado.")
+                else:
+                    filt.reset();mouse.interrupt()
         root.after(20,tick)
     def close():
         stop();disconnect_bt();receiver.close();root.destroy()

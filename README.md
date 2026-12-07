@@ -1,4 +1,9 @@
-# EyeMouse Android — 0.4.0 (protótipo experimental)
+# EyeMouse — 0.6.1 (alpha experimental)
+
+**Átila Haber — Desenvolvedor**
+
+Controle do Android e Windows pelo olhar, com USB e Bluetooth Classic. Consulte [desktop/README.md](desktop/README.md) para configuração, [MANUAL.md](MANUAL.md) para o guia de uso e [ROADMAP.md](ROADMAP.md) para as prioridades. Os créditos e licenças das dependências de terceiros permanecem aplicáveis. A documentação histórica abaixo descreve versões anteriores; não equivale a validação física da versão atual.
+
 
 Aplicativo nativo Android para estimar o olhar através da câmera frontal, exibir um cursor de acessibilidade sobre outros aplicativos e, opcionalmente, enviar toques ou gestos de rolagem. Não é um mouse HID nem um produto clinicamente validado. Não precisa de root.
 

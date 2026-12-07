@@ -6,7 +6,7 @@ import queue
 import time
 import unittest
 from subprocess import CompletedProcess
-from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device, serial_line, BluetoothBridge
+from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device, serial_line, BluetoothBridge, MinimalMouse, click_quality, send_mouse_click
 
 def wait_until(predicate, timeout=2):
     end=time.monotonic()+timeout
@@ -119,6 +119,44 @@ class DesktopTests(unittest.TestCase):
         finally:
             if bridge:bridge.close()
             r.close()
+    def test_minimal_cursor_never_clicks(self):
+        m=MinimalMouse()
+        for i in range(100):
+            self.assertIsNone(m.update((.5,.5),(.5,.5),i*.1))
+    def test_dwell_buttons_and_rearm(self):
+        for mode in ("left","right"):
+            m=MinimalMouse(mode,1.)
+            p=(.5,.5)
+            actions=[m.update(p,p,i*.125) for i in range(25)]
+            self.assertEqual(actions.count(mode),1)
+            m.interrupt()
+            self.assertTrue(all(m.update(p,p,4+i*.125) is None for i in range(20)))
+            q=(.8,.7)
+            actions=[m.update(q,q,7+i*.125) for i in range(20)]
+            self.assertEqual(actions.count(mode),1)
+    def test_dwell_rejects_gaps_invalid_and_motion(self):
+        m=MinimalMouse("left",1.)
+        p=(.5,.5)
+        for i in range(8):self.assertIsNone(m.update(p,p,i*.1))
+        self.assertIsNone(m.update(p,p,1.3))
+        self.assertIsNone(m.update(None,None,1.4))
+        for i in range(20):self.assertIsNone(m.update((.8,.5),p,1.5+i*.1))
+        for i in range(15):self.assertIsNone(m.update((1.01,.5),p,4+i*.1))
+    def test_click_quality_gate(self):
+        self.assertTrue(click_quality((.06,.1)))
+        for q in (None,(.061,.09),(.04,.11),(math.nan,.1),(-.1,.01)):
+            self.assertFalse(click_quality(q))
+    def test_windows_button_pairs(self):
+        class Fake:
+            def __init__(self,results):self.results=iter(results);self.events=[]
+            def SendInput(self,count,events,size):
+                self.events.append([events[i].mi.dwFlags for i in range(count)])
+                return next(self.results)
+        for mode,flags in (("left",[2,4]),("right",[8,16])):
+            f=Fake([2]);self.assertTrue(send_mouse_click(f,mode));self.assertEqual(f.events,[flags])
+            f=Fake([1,1]);self.assertFalse(send_mouse_click(f,mode));self.assertEqual(f.events,[flags,[flags[1]]])
+        f=Fake([]);self.assertFalse(send_mouse_click(f,"invalid"))
+        self.assertEqual(f.events,[])
     def test_auth_and_disconnect(self):
         r=Receiver(0)
         try:

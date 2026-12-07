@@ -4,7 +4,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "br.com.eyemouse"
     compileSdk = 35
-    defaultConfig { applicationId = "br.com.eyemouse"; minSdk = 28; targetSdk = 35; versionCode = 9; versionName = "0.6.0-desktop-alpha" }
+    defaultConfig { applicationId = "br.com.eyemouse"; minSdk = 28; targetSdk = 35; versionCode = 10; versionName = "0.6.1-desktop-alpha" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

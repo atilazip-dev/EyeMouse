@@ -1,4 +1,6 @@
-# EyeMouse Desktop (0.6.0-desktop-alpha)
+# EyeMouse Desktop (0.6.1-desktop-alpha)
+
+**Átila Haber — Desenvolvedor**
 
 Protótipo experimental gratuito de rastreamento ocular pelo celular para o computador. O Android estima a posição das íris com a câmera frontal e envia somente duas coordenadas normalizadas e um sinal de validade. O computador calibra essas coordenadas para o monitor. Não é uma emulação do SDK ou dispositivo Tobii; aplicações que aceitam o mouse do sistema podem ser testadas, mas aplicações que exigem o SDK Tobii precisarão de uma integração própria.
 
@@ -13,10 +15,10 @@ Protótipo experimental gratuito de rastreamento ocular pelo celular para o comp
 
 1. No Windows, extraia o pacote EyeMouse-Desktop-Windows e abra EyeMouse-Desktop.exe. Alternativamente, use o pacote EyeMouse-Desktop-source e execute `python eyemouse_desktop.py`. O executável experimental ainda não possui assinatura comercial.
 2. Ative as opções do desenvolvedor e a depuração USB no Android somente para um computador de confiança. Conecte o cabo e autorize a chave desse computador. No receptor, clique em **Preparar conexão USB**. O programa procura ADB no PATH ou na pasta platform-tools ao lado do executável. Se preferir, execute `adb devices` e `adb reverse tcp:8765 tcp:8765` manualmente. O botão recusa múltiplos aparelhos e não substitui encaminhamentos existentes para outros destinos.
-3. Abra o EyeMouse no celular, toque em **Controlar computador (USB • experimental)**, informe os oito caracteres exibidos no Windows e toque em **Conectar via USB**. O modo computador não requer ativar o serviço de acessibilidade do Android.
+3. Abra o EyeMouse no celular, toque em **Controlar computador (USB / Bluetooth)**, informe os oito caracteres exibidos no Windows e toque em **Conectar via USB**. O modo computador não requer ativar o serviço de acessibilidade do Android.
 4. Fixe o celular abaixo do monitor, câmera frontal voltada para o rosto. Ajuste o enquadramento até aparecer a mensagem de posição correta. A marca azul indica a pose inicial; verde indica posição aceitável; laranja indica que é necessário reposicionar.
 5. No Windows, clique em **Calibrar no monitor**, olhe para cada alvo amarelo sem mover a cabeça. São nove pontos de ajuste e oito de verificação. Se for reprovado, reposicione o telefone e tente novamente.
-6. Após aprovação, clique em **Iniciar cursor**. Teste movimentos em uma área inofensiva. O protótipo não executa cliques.
+6. Após aprovação, clique em **Iniciar mouse minimalista**. Teste movimentos em uma área inofensiva. O modo padrão é somente ponteiro; cliques oculares são opcionais.
 7. Pressione F8 no teclado do Windows para interromper (mesmo fora da janela), ou use o botão Parar. Desconectar o celular, sair da tela Android ou perder rastreamento impede novos movimentos; após desconectar/reconectar, recalibre.
 8. Ao terminar, feche o programa, execute `adb reverse --remove tcp:8765` e desative a depuração USB se não precisar dela.
 
@@ -32,11 +34,19 @@ O Bluetooth utiliza RFCOMM autenticado do Android, verifica o endereço do PC es
 
 Para executar a partir do código-fonte, instale `python -m pip install pyserial==3.5`. O pacote Windows portátil inclui a dependência.
 
+## Mouse minimalista e integração
+
+Escolha **Somente ponteiro** para usar um programa assistivo externo que já faz seleção por fixação. O EyeMouse movimenta o ponteiro do Windows, minimiza sua janela e não cria painel sobre o outro programa. Os botões físicos continuam disponíveis. F8 para interromper.
+
+Se o software externo não gera cliques, escolha **Clique esquerdo por fixação** ou **Clique direito por fixação** (um tipo por sessão), com tempo de 1, 1,5, 2 ou 3 segundos. Os cliques padrão do Windows via SendInput exigem validação independente com RMS <= 6% e pior erro <= 10%. São bloqueados em perda de rastreamento, movimento instável, botão físico pressionado ou amostra vencida. Não repetem no mesmo alvo até afastar o olhar. Os limites são experimentais. Não use dois sistemas de fixação simultaneamente.
+
+O receptor não emula Tobii ou HID físico. O Windows pode restringir eventos para processos elevados. A integração com terceiros e os cliques reais ainda exigem teste físico.
+
 ## Segurança e limitações
 
 O receptor escuta exclusivamente 127.0.0.1, com um código aleatório por execução, sem conexão pela internet. O Android declara permissão INTERNET para abrir o socket local usado no túnel adb. Não há envio de imagens ou gravação de quadros; o preview fica em memória. USB usa o túnel local ADB sem criptografia adicional; Bluetooth usa o socket RFCOMM seguro do Android. Ambos pressupõem dispositivos confiáveis. Não exponha a porta para a rede. O APK de debug é experimental.
 
-A detecção usa luz visível e referências faciais; não há garantia de precisão clínica, equivalência com rastreadores infravermelhos ou adequação para ELA. Teste com um acompanhante, preserve um meio independente de comunicação e controle, e não use como único meio de acesso até validação individual. O pacote portátil não é um instalador. Esta versão não contém controle por fixação, cliques, SDK Tobii ou conexão Wi-Fi (planejada com autenticação e criptografia).
+A detecção usa luz visível e referências faciais; não há garantia de precisão clínica, equivalência com rastreadores infravermelhos ou adequação para ELA. Teste com um acompanhante, preserve um meio independente de comunicação e controle, e não use como único meio de acesso até validação individual. O pacote portátil não é um instalador. Esta versão não contém SDK Tobii ou conexão Wi-Fi (planejada com autenticação e criptografia).
 
 ## Testes
 

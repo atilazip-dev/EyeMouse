@@ -23,7 +23,8 @@ class MainActivity : Activity() {
         fun text(s:String,size:Float)=TextView(this).apply {text=s;textSize=size;setPadding(0,8,0,16)}
         fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
         layout.addView(text("EyeMouse",32f))
-        layout.addView(text("Controle do celular e computador • Protótipo 0.6.0",18f))
+        layout.addView(text("Átila Haber — Desenvolvedor",14f))
+        layout.addView(text("Controle do celular e computador • Protótipo 0.6.1",18f))
         layout.addView(button("Controlar computador (USB / Bluetooth)") {
             stopService(Intent(this,TrackingService::class.java))
             startActivity(Intent(this,DesktopActivity::class.java))
@@ -32,7 +33,7 @@ class MainActivity : Activity() {
         status=text("",16f);layout.addView(status)
         layout.addView(button("1. Ativar acessibilidade") {startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))})
         layout.addView(text("Modo de controle",16f))
-        mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Somente cursor (seguro)","Clique por fixação","Clique por fechamento voluntário dos olhos","Rolagem por olhar"))};layout.addView(mode)
+        mode=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("Mouse minimalista — somente cursor","Mouse minimalista — clique por fixação","Clique por fechamento voluntário dos olhos","Rolagem por olhar"))};layout.addView(mode)
         layout.addView(text("Tempo para clique por fixação",16f))
         delay=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("1 segundo","1,5 segundo","2 segundos"))};layout.addView(delay)
         layout.addView(text("Piscada: fixe o olhar, feche os dois olhos por meio segundo e reabra sem mudar o alvo. Rolagem: fixe o olhar no centro da borda superior ou inferior e volte ao centro para repetir. Modos experimentais.",14f))

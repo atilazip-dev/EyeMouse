@@ -13,3 +13,6 @@
 
 ## 0.6.0 — requisitos de transporte
 USB e Bluetooth Classic são obrigatórios; Wi-Fi é opcional. Transporte Bluetooth SPP seguro no Android e ponte serial COM no Windows, protocolo comum e código de sessão, com testes de ponte simulada. USB ADB preservado. Compatibilidade física, latência e descoberta SPP pendentes; Wi-Fi não implementado. A branch main continua preservada.
+
+## 0.6.1 — modo mouse minimalista
+Desenvolvedor identificado: Átila Haber. Requisito: ponteiro sem sobreposição no Windows, cliques esquerdo/direito opcionais por fixação; padrão sem cliques para evitar conflito com softwares assistivos. USB e Bluetooth preservados. CI e validação física pendentes neste registro. Roteiro em ROADMAP.md.
