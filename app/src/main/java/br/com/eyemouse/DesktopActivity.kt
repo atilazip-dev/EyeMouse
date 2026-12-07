@@ -104,7 +104,7 @@ class DesktopActivity:ComponentActivity(){
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),7);return}
         val s=Session(code);session=s;status.text="Conectando...";s.start()
     }
-    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==7 && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)begin()
     }
