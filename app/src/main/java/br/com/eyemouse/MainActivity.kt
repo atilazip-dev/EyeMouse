@@ -23,7 +23,11 @@ class MainActivity : Activity() {
         fun text(s:String,size:Float)=TextView(this).apply {text=s;textSize=size;setPadding(0,8,0,16)}
         fun button(s:String, action:()->Unit)=Button(this).apply{text=s;setOnClickListener{action()}}
         layout.addView(text("EyeMouse",32f))
-        layout.addView(text("Controle do Android pelo olhar • Protótipo 0.4",18f))
+        layout.addView(text("Controle do celular e computador • Protótipo 0.5",18f))
+        layout.addView(button("Controlar computador (USB • experimental)") {
+            stopService(Intent(this,TrackingService::class.java))
+            startActivity(Intent(this,DesktopActivity::class.java))
+        })
         layout.addView(text("A câmera frontal estima seu olhar. Nenhuma imagem é armazenada pelo aplicativo. Mantenha o aparelho imóvel, em pé, e o rosto iluminado. Alinhe o rosto com a prévia. Após gravar a posição, olhe para os nove alvos de calibração e oito de verificação. A marca azul indica a referência; a verde ou laranja indica sua posição atual.",16f))
         status=text("",16f);layout.addView(status)
         layout.addView(button("1. Ativar acessibilidade") {startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))})

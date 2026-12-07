@@ -1,0 +1,56 @@
+import json
+import math
+import socket
+import time
+import unittest
+from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project
+
+def wait_until(predicate, timeout=2):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if predicate():return
+        time.sleep(.01)
+    raise AssertionError("timed out")
+
+class DesktopTests(unittest.TestCase):
+    def test_samples(self):
+        self.assertEqual(parse_sample({"valid":True,"x":.12,"y":-.1}),(.12,-.1))
+        for bad in (None,[],{"valid":False,"x":0,"y":0},{"valid":True,"x":True,"y":0},
+                    {"valid":True,"x":math.nan,"y":0},{"valid":True,"x":1,"y":0}):
+            self.assertIsNone(parse_sample(bad))
+    def test_calibration(self):
+        cal=Calibration()
+        for i,(x,y) in enumerate(TARGETS):
+            for j in range(23):
+                cal.feed(((x-.5)*.2,(y-.5)*.16),i*3+j*.1)
+        self.assertIsNone(cal.failure)
+        self.assertIsNone(cal.target)
+        self.assertLess(cal.result[0],1e-8)
+        self.assertAlmostEqual(project(cal.model,(.06,-.032))[0],.8)
+    def test_degenerate_calibration(self):
+        with self.assertRaises(ValueError):fit([((0,0),p) for p in TARGETS])
+    def test_filter(self):
+        f=CursorFilter()
+        self.assertEqual(f.update((.5,.5),1),(.5,.5))
+        self.assertTrue(.5<f.update((.52,.5),1.03)[0]<.52)
+        f.reset()
+        self.assertEqual(f.update((1.2,-.1),2),(1,0))
+    def test_auth_and_disconnect(self):
+        r=Receiver(0)
+        try:
+            self.assertEqual(r.listener.getsockname()[0],"127.0.0.1")
+            with socket.create_connection(("127.0.0.1",r.port),timeout=2) as bad:
+                bad.sendall(b'{"v":1,"token":"incorrect"}\n')
+                self.assertEqual(bad.recv(16),b"")
+            with socket.create_connection(("127.0.0.1",r.port),timeout=2) as good:
+                good.sendall((json.dumps({"v":1,"token":r.code})+"\n").encode())
+                self.assertEqual(good.makefile("rb").readline(),b"OK\n")
+                good.sendall(b'{"valid":true,"x":0.1,"y":-0.1}\n')
+                wait_until(lambda:r.snapshot()[1][3]==(.1,-.1))
+                good.sendall(b'{"valid":false}\n')
+                wait_until(lambda:r.snapshot()[1][3] is None)
+            wait_until(lambda:not r.snapshot()[0])
+            self.assertIsNone(r.snapshot()[1][3])
+        finally:r.close()
+
+if __name__=="__main__":unittest.main()
