@@ -19,3 +19,6 @@ Desenvolvedor identificado: Átila Haber. Requisito: ponteiro sem sobreposição
 
 ## 0.6.2 — estabilização do ponteiro
 Átila Haber — desenvolvedor. Relato físico: baixa precisão e tremor intenso. Novo filtro de mediana de três amostras, histerese e suavização temporal; três perfis de estabilidade. Android: somente cursor; Windows: ponteiro em todos os modos, com validação de clique ainda independente da suavização. Não altera calibração nem corrige pose 3D. Testes sintéticos de ruído, pico isolado, deslocamento sustentado e reinício. CI e medição física pendentes. Próximo: medir fixação e erro por alvo no dispositivo.
+
+## 0.7.3 — Linux, guia facial visual
+Átila Haber — desenvolvedor. Referência facial explícita com contorno inicial e opção mais baixa; registro da posição confortável após estabilidade contínua; contorno de referência congelado, olhos e boca, marcações atuais verde/laranja. Guia flutuante na calibração e no teste visual Wayland. Regravar invalida a calibração. A geometria é 2D; não há melhoria de precisão comprovada. Teste de hardware pendente.

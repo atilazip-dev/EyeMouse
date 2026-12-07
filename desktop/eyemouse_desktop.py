@@ -368,7 +368,7 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.2 — Webcam",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.3 — Guia facial",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     if preview_only:
         tk.Label(home,text="Wayland — laboratório visual: sem controle do mouse global. Esc ou F8 na janela para sair.",wraplength=630,fg="#805000").pack(pady=6)
@@ -378,6 +378,8 @@ def main():
     cam_res=tk.StringVar(value="1280 × 720")
     cam_backend=tk.StringVar(value="V4L2" if linux else "DirectShow")
     cam_status=tk.StringVar(value="Câmera local desligada")
+    low_guide=tk.BooleanVar(value=True)
+    floating_guide=tk.BooleanVar(value=True)
     preview_label=tk.Label(home)
     def snapshot():
         if source.get()=="Webcam do PC":
@@ -395,7 +397,7 @@ def main():
         w,h=map(int,cam_res.get().split(" × "))
         device=cam_index.get()
         camera=Webcam(int(device) if device.isdigit() else device,w,h,cam_backend.get())
-        camera.start()
+        camera.low_guide=low_guide.get();camera.start()
         cam_status.set("Abrindo câmera; aguarde a prévia.")
     def switch_phone():
         nonlocal camera,model,calibration_result
@@ -414,6 +416,18 @@ def main():
     row=tk.Frame(home);row.pack(pady=4)
     tk.Button(row,text="Iniciar / trocar webcam",command=switch_camera).pack(side="left",padx=4)
     tk.Button(row,text="Desligar webcam" if linux else "Desligar webcam / usar celular",command=switch_phone).pack(side="left",padx=4)
+    def record_reference():
+        nonlocal model,calibration_result
+        if not camera or camera.stopped.is_set() or not camera.snapshot()[0]:
+            cam_status.set("Inicie a webcam primeiro.");return
+        stop();model=None;calibration_result=None
+        camera.reanchor()
+        status.set("Mantenha sua posição confortável até os contornos ficarem verdes.")
+    tk.Checkbutton(home,text="Guia inicial mais baixo (posição confortável)",variable=low_guide).pack()
+    tk.Label(home,text="Contorno azul: referência  •  Verde: alinhado  •  Laranja: ajuste",fg="#34495e",wraplength=630).pack()
+    tk.Label(home,text="Enquadre o rosto, sem forçar a postura, e grave a referência.",wraplength=630).pack()
+    tk.Button(home,text="Gravar / regravar posição confortável",command=record_reference).pack(pady=4)
+    tk.Checkbutton(home,text="Mostrar guia flutuante na calibração e no teste visual",variable=floating_guide).pack()
     tk.Label(home,textvariable=cam_status,wraplength=630).pack()
     preview_label.pack()
     status=tk.StringVar(value="Selecione a webcam" if linux else "Aguardando celular")
@@ -513,7 +527,7 @@ def main():
         nonlocal calibration,calibrating,active,model,session,lastseq,calibration_result
         connected,frame=snapshot()
         if not connected or frame[3] is None or time.monotonic()-frame[2]>.35:
-            status.set("Alinhe o rosto na câmera e aguarde a conexão.");return
+            status.set("Grave a referência confortável e aguarde o alinhamento verde." if source.get()=="Webcam do PC" else "Alinhe o rosto na câmera e aguarde a conexão.");return
         mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=-1
         shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
@@ -544,8 +558,16 @@ def main():
     tk.Button(home,text="Parar (F8)",command=stop).pack(pady=3)
     root.bind("<Escape>",lambda _:stop());root.bind("<F8>",lambda _:stop())
     last_preview=None
+    floating_img=None
+    def draw_floating(w,h,target=None):
+        if not floating_guide.get() or floating_img is None or not camera or camera.stopped.is_set():return
+        if target is None:target=(.15,.85)
+        x=w-14 if target[0]<.5 else 14
+        y=h-54 if target[1]<.5 else 14
+        corner=("s" if target[1]<.5 else "n")+("e" if target[0]<.5 else "w")
+        canvas.create_image(x,y,image=floating_img,anchor=corner)
     def tick():
-        nonlocal active,model,lastseq,calibrating,usb_busy,calibration_result,last_preview
+        nonlocal active,model,lastseq,calibrating,usb_busy,calibration_result,last_preview,floating_img
         with usb_lock:
             if usb_results:
                 usb_status.set(usb_results.pop(0));usb_busy=False
@@ -554,14 +576,21 @@ def main():
                 generation,msg=bt_events.pop(0)
                 if generation==bt_generation:bt_status.set(msg)
         if not preview_only and user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
-        if source.get()=="Webcam do PC" and camera:
-            camera.preview_enabled=not active and not calibrating
+        if source.get()=="Webcam do PC" and camera and not camera.stopped.is_set():
+            camera.low_guide=low_guide.get()
+            camera.preview_enabled=(not active and not calibrating) or (floating_guide.get() and (calibrating or preview_only))
             message,preview=camera.display()
             cam_status.set(message)
-            if not active and not calibrating and preview is not None and preview is not last_preview:
+            if preview is not None and preview is not last_preview:
                 last_preview=preview
                 img=tk.PhotoImage(data=base64.b64encode(preview).decode("ascii"))
                 preview_label.configure(image=img);preview_label.image=img
+                floating_img=img.subsample(2,2)
+            elif preview is None:
+                last_preview=None;floating_img=None
+                preview_label.configure(image="");preview_label.image=None
+        else:
+            last_preview=None;floating_img=None
         connected,frame=snapshot();sid,seq,received,p=frame
         now=time.monotonic();valid=fresh_sample(connected,frame,now)
         if (calibrating or active) and (not connected or sid!=session):
@@ -579,6 +608,7 @@ def main():
                     rms,worst=calibration.result
                     status.set(f"Calibrado: RMS {rms*100:.1f}% | pior {worst*100:.1f}%. "+("Inicie o teste visual." if preview_only else "Clique em iniciar cursor."))
             else:
+                draw_floating(w,h,target)
                 x,y=target[0]*w,target[1]*h
                 canvas.create_oval(x-12,y-12,x+12,y+12,fill="#ffe05d",outline="")
                 canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
@@ -586,6 +616,7 @@ def main():
         elif active and preview_only:
             canvas.delete("all")
             w,h=canvas.winfo_width(),canvas.winfo_height()
+            draw_floating(w,h)
             for tx,ty in TARGETS:
                 x,y=tx*w,ty*h
                 canvas.create_oval(x-8,y-8,x+8,y+8,outline="#9fb4c3",width=2)

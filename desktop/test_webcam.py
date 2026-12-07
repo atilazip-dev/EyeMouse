@@ -1,6 +1,6 @@
 import unittest
 import math
-from webcam_capture import extract, Anchor, recovery
+from webcam_capture import extract, Anchor, recovery, face_outline, template_outline, draw_guide, Webcam
 
 def points():
     l=[(.5,.3)]*478
@@ -31,6 +31,33 @@ class WebcamTests(unittest.TestCase):
         self.assertIn("direita",recovery(p,moved))
         self.assertFalse(a.update(None,2))
         self.assertTrue(a.update(p,2.1))
+    def test_guide_reference_is_frozen(self):
+        l=points();reference=face_outline(l)
+        self.assertEqual(len(reference),4)
+        original=reference[0][0]
+        l[10]=(.9,.9)
+        self.assertEqual(reference[0][0],original)
+        self.assertNotEqual(face_outline(l)[0][0],original)
+        self.assertIsNone(face_outline([]))
+    def test_lower_template(self):
+        normal=template_outline(.75);low=template_outline(.75,True)
+        self.assertGreater(low[1][0][1],normal[1][0][1])
+        self.assertTrue(all(0<=x<=1 and 0<=y<=.75 for group in low for x,y in group))
+    def test_guide_visible_without_detection(self):
+        import numpy as np
+        frame=np.zeros((480,640,3),dtype=np.uint8)
+        image=draw_guide(frame,[],None,False,True)
+        self.assertEqual(image.shape,(480,640,3))
+        self.assertGreater(int(image.sum()),0)
+    def test_reanchor_invalidates_previous_sample(self):
+        cam=Webcam(0,640,480,"V4L2")
+        cam.publish((.1,.1),1,"old")
+        session=cam.snapshot()[1][0]
+        cam.reanchor()
+        self.assertEqual(cam.snapshot()[1][0],session+1)
+        self.assertIsNone(cam.snapshot()[1][3])
+        cam.publish((.1,.1),2,"old pending")
+        self.assertIsNone(cam.snapshot()[1][3])
     def test_anchor_gap(self):
         p=extract(points(),1280)[1];a=Anchor()
         a.update(p,1);a.update(p,1.2)

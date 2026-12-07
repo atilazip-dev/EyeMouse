@@ -36,9 +36,9 @@ jobs:
         run: |
           mkdir -p EyeMouse-Linux
           cp desktop/*.py desktop/requirements-linux.txt desktop/install-linux.sh desktop/run-linux.sh desktop/LINUX.md EyeMouse-Linux/
-          tar -czf EyeMouse-Linux-0.7.2.tar.gz EyeMouse-Linux
+          tar -czf EyeMouse-Linux-0.7.3.tar.gz EyeMouse-Linux
       - uses: actions/upload-artifact@v4
         with:
           name: EyeMouse-Linux-source
-          path: EyeMouse-Linux-0.7.2.tar.gz
+          path: EyeMouse-Linux-0.7.3.tar.gz
           if-no-files-found: error
