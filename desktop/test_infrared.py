@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import cv2
-from infrared import normalize_ir, pupil_candidate, refine_eyes
+from infrared import normalize_ir, pupil_candidate, refine_eyes, display_ir
 
 def artificial_eye():
     raw=np.full((90,140),900,dtype=np.uint16)
@@ -18,6 +18,15 @@ class InfraredTests(unittest.TestCase):
         self.assertEqual(b.dtype,np.uint8)
         self.assertEqual(int(b.min()),0)
         self.assertEqual(int(b.max()),255)
+    def test_display_linear_is_stable_and_preserves_input(self):
+        a=np.array([[0,512,1023,2048]],dtype=np.uint16)
+        before=a.copy()
+        self.assertEqual(display_ir(a).tolist(),[[0,127,255,255]])
+        self.assertEqual(display_ir(a,"linear4095").tolist(),[[0,31,63,127]])
+        self.assertTrue(np.array_equal(a,before))
+        b=np.array([[0,128,255]],dtype=np.uint8)
+        self.assertTrue(np.array_equal(display_ir(b),b))
+        self.assertGreater(display_ir(a,gamma=2.)[0,1],display_ir(a)[0,1])
     def test_uniform_rejected(self):
         raw,poly=artificial_eye()
         raw[:]=800

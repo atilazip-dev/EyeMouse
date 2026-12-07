@@ -368,7 +368,7 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.5 — Infravermelho",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.6 — Controle de imagem",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     if preview_only:
         tk.Label(home,text="Wayland — laboratório visual: sem controle do mouse global. Esc ou F8 na janela para sair.",wraplength=630,fg="#805000").pack(pady=6)
@@ -379,6 +379,13 @@ def main():
     cam_backend=tk.StringVar(value="Orbbec IR (OpenNI2)" if linux else "DirectShow")
     cam_status=tk.StringVar(value="Câmera local desligada")
     floating_guide=tk.BooleanVar(value=True)
+    stabilize_image=tk.BooleanVar(value=False)
+    mirror_image=tk.BooleanVar(value=False)
+    overlay_mode=tk.StringVar(value="Sem referência")
+    overlay_modes={"Sem referência":"none","Somente pontos dos olhos":"eyes","Contorno do rosto e olhos":"face"}
+    tone_mode=tk.StringVar(value="Linear 0–1023")
+    tone_modes={"Linear 0–1023":"linear1023","Linear 0–4095":"linear4095","Linear 0–65535":"linear65535","Contraste automático":"auto"}
+    gamma=tk.DoubleVar(value=1.0)
     preview_label=tk.Label(home)
     def snapshot():
         if source.get()=="Webcam do PC":
@@ -396,6 +403,7 @@ def main():
         w,h=map(int,cam_res.get().split(" × "))
         device=cam_index.get()
         camera=Webcam(int(device) if device.isdigit() else device,w,h,cam_backend.get())
+        camera.preview_options=(stabilize_image.get(),overlay_modes[overlay_mode.get()],mirror_image.get(),tone_modes[tone_mode.get()],gamma.get())
         camera.start()
         cam_status.set("Abrindo câmera; aguarde a prévia.")
     def switch_phone():
@@ -424,8 +432,21 @@ def main():
         stop();model=None;calibration_result=None
         camera.reanchor()
         status.set("Nova referência automática em preparação; mantenha sua postura natural.")
-    tk.Label(home,text="Enquadramento automático • rosto real, sem molde fixo",font=("Segoe UI",12,"bold"),wraplength=630).pack(pady=(8,2))
-    tk.Label(home,text="Sente-se naturalmente. A prévia acompanha seu rosto e a referência é registrada automaticamente. Verde: apto; laranja: aguarde ou melhore a visibilidade dos olhos.",fg="#34495e",wraplength=630).pack()
+    tk.Label(home,text="Visualização da câmera (independente do rastreamento)",font=("Segoe UI",12,"bold"),wraplength=630).pack(pady=(8,2))
+    image_row=tk.Frame(home);image_row.pack()
+    tk.Checkbutton(image_row,text="Estabilizar imagem (zoom e alinhamento)",variable=stabilize_image).pack(side="left")
+    tk.Checkbutton(image_row,text="Espelhar",variable=mirror_image).pack(side="left")
+    image_row=tk.Frame(home);image_row.pack()
+    tk.Label(image_row,text="Referência visual:").pack(side="left")
+    ttk.Combobox(image_row,textvariable=overlay_mode,values=list(overlay_modes),state="readonly",width=29).pack(side="left")
+    if linux:
+        image_row=tk.Frame(home);image_row.pack(pady=3)
+        tk.Label(image_row,text="Tons IR:").pack(side="left")
+        ttk.Combobox(image_row,textvariable=tone_mode,values=list(tone_modes),state="readonly",width=22).pack(side="left")
+        tk.Label(image_row,text="Gamma:").pack(side="left")
+        tk.Scale(image_row,from_=.5,to=2.,resolution=.1,orient="horizontal",variable=gamma,length=120).pack(side="left")
+        tk.Button(image_row,text="Restaurar",command=lambda:(tone_mode.set("Linear 0–1023"),gamma.set(1.0))).pack(side="left")
+    tk.Label(home,text="Sem estabilização: quadro integral, resolução nativa. As opções visuais não alteram a calibração nem os dados IR usados na detecção.",fg="#34495e",wraplength=630).pack()
     tk.Button(home,text="Redefinir referência (se mudar de posição)",command=record_reference).pack(pady=4)
     tk.Checkbutton(home,text="Mostrar guia flutuante na calibração e no teste visual",variable=floating_guide).pack()
     tk.Label(home,textvariable=cam_status,wraplength=630).pack()
@@ -577,14 +598,19 @@ def main():
                 if generation==bt_generation:bt_status.set(msg)
         if not preview_only and user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
         if source.get()=="Webcam do PC" and camera and not camera.stopped.is_set():
+            camera.preview_options=(stabilize_image.get(),overlay_modes[overlay_mode.get()],mirror_image.get(),tone_modes[tone_mode.get()],gamma.get())
             camera.preview_enabled=(not active and not calibrating) or (floating_guide.get() and (calibrating or preview_only))
             message,preview=camera.display()
             cam_status.set(message)
             if preview is not None and preview is not last_preview:
                 last_preview=preview
                 img=tk.PhotoImage(data=base64.b64encode(preview).decode("ascii"))
-                preview_label.configure(image=img);preview_label.image=img
-                floating_img=img.subsample(2,2)
+                # Keep native 640×480 IR at 1:1; larger frames fit the UI with integer downsampling.
+                factor=max(1,math.ceil(img.width()/680),math.ceil(img.height()/540))
+                shown=img if factor==1 else img.subsample(factor,factor)
+                preview_label.configure(image=shown);preview_label.image=shown
+                small=max(1,math.ceil(img.width()/240),math.ceil(img.height()/180))
+                floating_img=img.subsample(small,small)
             elif preview is None:
                 last_preview=None;floating_img=None
                 preview_label.configure(image="");preview_label.image=None

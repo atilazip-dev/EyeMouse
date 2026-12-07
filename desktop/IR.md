@@ -1,4 +1,4 @@
-# EyeMouse 0.7.5 — Orbbec Astra Pro IR experimental
+# EyeMouse 0.7.6 — Orbbec Astra Pro IR experimental
 
 Átila Haber — desenvolvedor.
 
@@ -28,3 +28,7 @@ O caminho acima é um exemplo: substitua pelo diretório real do SDK. A versão 
 5. Compare RMS, pior erro, disponibilidade das amostras e tremor com a captura RGB. Se os candidatos não forem encontrados, envie uma captura da interface e os diagnósticos.
 
 A normalização de intensidade é digital, não controla a exposição física nem recupera detalhes saturados. A região escura pode corresponder à íris em vez da pupila, dependendo do contraste, reflexos, resolução e iluminação. O modelo facial treinado em imagens convencionais pode falhar no IR. Os limites são experimentais, não validação clínica. Em Wayland ainda é um laboratório visual, sem mouse global. O SDK e o hardware específico precisam de validação física. Não acrescente iluminação IR externa ou altere a potência do emissor para este teste.
+
+## Comparação visual com NiViewer (0.7.6)
+
+Por padrão, a imagem fica sem estabilização, sem contornos, sem espelhamento e com tons lineares 0–1023. A referência visual pode ser desligada, mostrar apenas os centros oculares aceitos ou mostrar o contorno do rosto. Essas escolhas independem da estabilização visual e não alteram a calibração. O modo sem estabilização preserva o quadro integral; 640×480 é exibido sem redimensionamento se entregue pelo sensor. Quadros maiores são reduzidos para caber na interface. Ajuste tons lineares 0–1023, 0–4095 ou 0–65535, contraste automático e gamma somente para exibição. Não presumimos que o NiViewer da Orbbec use a mesma curva. Compare a mesma resolução e modalidade de captura, fechando um aplicativo antes de abrir o outro. A segmentação ainda usa os dados IR brutos e a inferência facial mantém a normalização anterior. Não se altera exposição ou potência do emissor. Os resultados de precisão ainda precisam de teste físico.

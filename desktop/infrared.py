@@ -60,6 +60,23 @@ def normalize_ir(raw):
     if hi-lo<4:return np.zeros(raw.shape,dtype=np.uint8)
     return np.clip((raw.astype(np.float32)-lo)*(255./(hi-lo)),0,255).astype(np.uint8)
 
+def display_ir(raw,mode="linear1023",gamma=1.0):
+    """Display mapping only. Retain native intensities for pupil segmentation.
+    1023 and 4095 are selectable display ranges, not claimed sensor bit depth.
+    """
+    import numpy as np
+    if raw.ndim!=2 or raw.dtype not in (np.uint8,np.uint16):raise ValueError("Formato IR inválido")
+    if mode=="auto":
+        image=normalize_ir(raw)
+    else:
+        ceiling=255 if raw.dtype==np.uint8 else {"linear1023":1023,"linear4095":4095,"linear65535":65535}[mode]
+        image=np.clip(raw.astype(np.float32)*(255./ceiling),0,255).astype(np.uint8)
+    if gamma!=1.:
+        if not .5<=gamma<=2.:raise ValueError("Gamma fora do limite")
+        lut=np.rint(255*(np.arange(256)/255.)**(1./gamma)).astype(np.uint8)
+        image=lut[image]
+    return image
+
 def pupil_candidate(raw,polygon,prior=None):
     """Dark component within the actual eyelid contour. Not a certified pupil measurement.
     Coordinates in sensor pixels; reject weak/ambiguous components instead of falling back.

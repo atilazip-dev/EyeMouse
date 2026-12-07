@@ -106,43 +106,55 @@ def face_outline(points):
     if len(points)<478 or not all(math.isfinite(v) for p in points for v in p):return None
     return tuple(tuple(points[i] for i in group) for group in GUIDE_GROUPS)
 
-def adaptive_preview(bgr,points,valid,eye_pixels=0,show_iris=True):
-    """Display-only auto pan/zoom/roll. Never feed the warped preview to inference."""
+def adaptive_preview(bgr,points,valid,eye_pixels=0,show_iris=True,
+                     stabilize=True,overlay="face",mirror=True):
+    """Preview only. Original mode preserves sensor geometry; no crop or warp.
+    Display options never change the gaze features or calibration.
+    """
     import cv2
     import numpy as np
     h,w=bgr.shape[:2]
-    groups=face_outline(points)
-    if groups is None:
-        image=cv2.resize(cv2.flip(bgr,1),(480,360))
-        cv2.putText(image,"Aguardando rosto",(12,28),cv2.FONT_HERSHEY_SIMPLEX,.65,(255,255,255),2,cv2.LINE_AA)
-        return image
-    left,right=points[33],points[263]
-    dx,dy=right[0]-left[0],right[1]-left[1]
-    span=math.hypot(dx,dy)*w
-    if span<1:return cv2.resize(cv2.flip(bgr,1),(480,360))
-    center=((left[0]+right[0])*w/2,(left[1]+right[1])*w/2)
-    roll=math.degrees(math.atan2(dy,dx))
-    scale=min(5.,170/span)
-    mat=cv2.getRotationMatrix2D(center,roll,scale)
-    mat[0,2]+=240-center[0];mat[1,2]+=130-center[1]
-    image=cv2.warpAffine(bgr,mat,(480,360),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=(24,30,37))
-    color=(75,225,95) if valid else (30,180,255)
+    groups=face_outline(points) if len(points)>=478 else None
+    mat=None
+    if stabilize and groups is not None:
+        left,right=points[33],points[263]
+        dx,dy=right[0]-left[0],right[1]-left[1]
+        span=math.hypot(dx,dy)*w
+        if span>=1:
+            center=((left[0]+right[0])*w/2,(left[1]+right[1])*w/2)
+            roll=math.degrees(math.atan2(dy,dx))
+            scale=min(2.,170/span)
+            mat=cv2.getRotationMatrix2D(center,roll,scale)
+            mat[0,2]+=240-center[0];mat[1,2]+=130-center[1]
+    if mat is not None:
+        image=cv2.warpAffine(bgr,mat,(480,360),flags=cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_CONSTANT,borderValue=(24,30,37))
+    elif stabilize:
+        # Fit whole frame without distortion while waiting for a face.
+        scale=min(480/w,360/h)
+        nw,nh=max(1,round(w*scale)),max(1,round(h*scale))
+        image=np.full((360,480,3),30,dtype=np.uint8)
+        ox,oy=(480-nw)//2,(360-nh)//2
+        image[oy:oy+nh,ox:ox+nw]=cv2.resize(bgr,(nw,nh),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
+        mat=np.array([[nw/w,0,ox],[0,nh/h,oy]],dtype=float)
+    else:
+        image=bgr.copy()
     def mapped(p):
         x,y=p[0]*w,p[1]*w
+        if mat is None:return round(x),round(y)
         return (round(mat[0,0]*x+mat[0,1]*y+mat[0,2]),round(mat[1,0]*x+mat[1,1]*y+mat[1,2]))
-    # Only actual live contours, never an anatomical template or frozen mouth.
-    for group in groups:
-        xy=np.asarray([mapped(p) for p in group],dtype=np.int32)
-        cv2.polylines(image,[xy],True,color,1,cv2.LINE_AA)
-    if show_iris:
-        for i in (468,473):cv2.circle(image,mapped(points[i]),5,color,1,cv2.LINE_AA)
-    image=cv2.flip(image,1)
-    # Sensor resolution quality, independent of the displayed magnification.
-    cv2.rectangle(image,(12,328),(468,354),(24,30,37),-1)
-    cv2.rectangle(image,(12,349),(468,353),(80,80,80),-1)
-    cv2.rectangle(image,(12,349),(12+round(456*min(1.,max(0.,eye_pixels/35))),353),color,-1)
-    cv2.putText(image,f"Olhos: {eye_pixels:.0f} px reais | "+("OK" if valid else "ajuste"),(18,344),cv2.FONT_HERSHEY_SIMPLEX,.49,(235,240,245),1,cv2.LINE_AA)
-    return image
+    color=(75,225,95) if valid else (30,180,255)
+    if groups is not None and overlay in ("face","eyes"):
+        if overlay=="face":
+            for group in groups:
+                xy=np.asarray([mapped(p) for p in group],dtype=np.int32)
+                cv2.polylines(image,[xy],True,color,1,cv2.LINE_AA)
+        if show_iris:
+            for i in (468,473):
+                x,y=mapped(points[i])
+                # Thin outline leaves the pupil itself visible.
+                cv2.circle(image,(x,y),5,color,1,cv2.LINE_AA)
+    return cv2.flip(image,1) if mirror else image
 
 def model_path():
     base=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent))
@@ -172,6 +184,7 @@ class Webcam:
         self.lock=threading.Lock();self.stopped=threading.Event()
         self.connected=False;self.frame=(1,0,0.,None);self.preview=None
         self.message="Abrindo câmera…";self.preview_enabled=True
+        self.preview_options=(False,"none",False,"linear1023",1.0)
         self.capture_reference=threading.Event()
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):self.thread.start()
@@ -197,7 +210,7 @@ class Webcam:
             import mediapipe as mp
             infrared=self.backend=="Orbbec IR (OpenNI2)"
             if infrared:
-                from infrared import AstraIR, normalize_ir, refine_eyes
+                from infrared import AstraIR, normalize_ir, refine_eyes, display_ir
                 cap=AstraIR(self.width,self.height)
             else:
                 backend={"DirectShow":cv2.CAP_DSHOW,"Media Foundation":cv2.CAP_MSMF,"V4L2":cv2.CAP_V4L2}[self.backend]
@@ -248,7 +261,9 @@ class Webcam:
                     preview=None
                     if self.preview_enabled and now-last_preview>=.15:
                         last_preview=now
-                        preview_img=adaptive_preview(bgr,detected if detected is not None else points,valid,sample[2] if sample else 0,show_iris=not infrared or detected is not None)
+                        stabilize,overlay,mirror,tone,gamma=self.preview_options
+                        display_frame=cv2.cvtColor(display_ir(raw_ir,tone,gamma),cv2.COLOR_GRAY2BGR) if infrared else bgr
+                        preview_img=adaptive_preview(display_frame,detected if detected is not None else points,valid,sample[2] if sample else 0,show_iris=not infrared or detected is not None,stabilize=stabilize,overlay=overlay,mirror=mirror)
                         ok,buf=cv2.imencode(".png",preview_img)
                         if ok:preview=buf.tobytes()
                     self.publish(sample[0] if valid and sample and ms<350 else None,now,hint+" | "+metrics,preview)

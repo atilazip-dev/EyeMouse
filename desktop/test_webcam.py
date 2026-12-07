@@ -67,6 +67,23 @@ class WebcamTests(unittest.TestCase):
         self.assertEqual(image.shape,(360,480,3))
         self.assertGreater(int(image.sum()),0)
         self.assertEqual(adaptive_preview(frame,[],False).shape,(360,480,3))
+    def test_original_preview_exact_pixels(self):
+        import numpy as np
+        frame=np.arange(120*160*3,dtype=np.uint8).reshape(120,160,3)
+        result=adaptive_preview(frame,points(),True,64,stabilize=False,overlay="none",mirror=False)
+        self.assertTrue(np.array_equal(result,frame))
+        flipped=adaptive_preview(frame,points(),True,64,stabilize=False,overlay="none",mirror=True)
+        self.assertTrue(np.array_equal(flipped,frame[:,::-1]))
+        self.assertTrue(np.array_equal(adaptive_preview(frame,[],False,stabilize=False,overlay="none",mirror=False),frame))
+    def test_four_preview_combinations(self):
+        import numpy as np
+        frame=np.zeros((480,640,3),dtype=np.uint8)
+        for stable in (False,True):
+            for overlay in ("none","eyes","face"):
+                image=adaptive_preview(frame,points(),True,64,stabilize=stable,overlay=overlay,mirror=False)
+                self.assertEqual(image.shape,(360,480,3) if stable else frame.shape)
+                if overlay=="none" and not stable:self.assertFalse(image.any())
+                if overlay!="none":self.assertGreater(int(image.sum()),0)
     def test_reanchor_invalidates_previous_sample(self):
         cam=Webcam(0,640,480,"V4L2")
         cam.publish((.1,.1),1,"old")
