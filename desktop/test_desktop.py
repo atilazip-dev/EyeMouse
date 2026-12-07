@@ -6,7 +6,7 @@ import queue
 import time
 import unittest
 from subprocess import CompletedProcess
-from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, parse_sample, project, fresh_sample, prepare_usb, select_usb_device, serial_line, BluetoothBridge, MinimalMouse, click_quality, send_mouse_click
+from eyemouse_desktop import Calibration, CursorFilter, Receiver, TARGETS, fit, fit_centered, parse_sample, project, fresh_sample, prepare_usb, select_usb_device, serial_line, BluetoothBridge, MinimalMouse, click_quality, send_mouse_click
 
 def wait_until(predicate, timeout=2):
     end=time.monotonic()+timeout
@@ -24,14 +24,48 @@ class DesktopTests(unittest.TestCase):
     def test_calibration(self):
         cal=Calibration()
         for i,(x,y) in enumerate(TARGETS):
-            for j in range(30):
-                cal.feed(((x-.5)*.2,(y-.5)*.16),i*3+j*.1)
+            for j in range(60):
+                cal.feed(((x-.5)*.2,(y-.5)*.16),i*6+j*.1)
                 if len(cal.pairs)>i:break
             self.assertEqual(len(cal.pairs),i+1)
         self.assertIsNone(cal.failure)
         self.assertIsNone(cal.target)
         self.assertLess(cal.result[0],1e-8)
         self.assertAlmostEqual(project(cal.model,(.06,-.032))[0],.8)
+    def test_center_countdown_and_offset(self):
+        cal=Calibration()
+        self.assertEqual(cal.target,(.5,.5))
+        self.assertEqual(cal.countdown,3)
+        for j in range(30):cal.feed((-.2,.1),j*.1)
+        self.assertFalse(cal.samples)
+        self.assertFalse(cal.pairs)
+        self.assertEqual(cal.countdown,1)
+        for j in range(30,45):cal.feed((.08,-.04),j*.1)
+        self.assertEqual(cal.pairs,[((.08,-.04),(.5,.5))])
+        self.assertEqual(cal.target,TARGETS[1])
+    def test_centered_mapping_for_skewed_camera(self):
+        center=(.09,-.06)
+        def sample(x,y):
+            dx,dy=x-.5,y-.5
+            return (center[0]+.16*dx+.05*dy,center[1]-.04*dx+.12*dy)
+        pairs=[(sample(x,y),(x,y)) for x,y in TARGETS[:9]]
+        model=fit_centered(pairs)
+        for x,y in TARGETS:
+            q=project(model,sample(x,y))
+            self.assertAlmostEqual(q[0],x,places=9)
+            self.assertAlmostEqual(q[1],y,places=9)
+        noisy=pairs[:]
+        noisy[1]=((noisy[1][0][0]+.01,noisy[1][0][1]),noisy[1][1])
+        self.assertLess(math.dist(project(fit_centered(noisy),center),(.5,.5)),1e-12)
+        with self.assertRaises(ValueError):fit_centered([(center,t) for t in TARGETS[:9]])
+    def test_center_countdown_restarts_after_loss(self):
+        cal=Calibration()
+        for j in range(25):cal.feed((.08,-.04),j*.1)
+        cal.interrupt()
+        self.assertEqual(cal.countdown,3)
+        cal.feed((.08,-.04),5)
+        self.assertEqual(cal.countdown,3)
+        self.assertFalse(cal.samples)
     def test_gap_restarts_calibration_window(self):
         cal=Calibration()
         for j in range(12):cal.feed((.01,.02),j*.1)

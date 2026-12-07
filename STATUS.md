@@ -28,3 +28,6 @@ Desenvolvedor identificado: Átila Haber. Requisito: ponteiro sem sobreposição
 
 ## 0.7.6 — controle independente da imagem
 Átila Haber — desenvolvedor. Prévia sem estabilização e sem referência por padrão; opção de zoom/alinhamento, espelhamento, marcações dos olhos ou contorno facial em qualquer combinação. Tons IR lineares, contraste automático e gamma exclusivos da exibição; dados de inferência preservados. Comparação física com NiViewer pendente.
+
+## 0.7.7 — centro observado e calibração relativa
+Átila Haber — desenvolvedor. Referência da webcam reiniciada no início da calibração; alvo central com contagem regressiva de três segundos após detecção válida. Ajuste afim ancorado à mediana do olhar central, aprendendo deslocamento e acoplamento de eixos. Mantidos nove alvos de treino e oito de verificação; amostras inválidas reiniciam a contagem/coleta. Testes sintéticos de deslocamento e inclinação no plano, perda de rastreamento e centro exato. Não equivale a compensação 3D; validação física pendente.

@@ -236,8 +236,9 @@ class Webcam:
                     stamp=max(last_ms+1,int(now*1000));last_ms=stamp
                     result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb),stamp)
                     points=[(p.x,p.y*h/w) for p in result.face_landmarks[0]] if len(result.face_landmarks)==1 else []
-                    if self.capture_reference.is_set():
-                        self.capture_reference.clear();anchor=Anchor()
+                    with self.lock:
+                        if self.capture_reference.is_set():
+                            self.capture_reference.clear();anchor=Anchor()
                     # Preserve the face for preview even if IR pupil detection fails.
                     detected=refine_eyes(raw_ir,points,EYE_CONTOURS) if infrared else points
                     sample=extract(detected,w) if detected is not None else None

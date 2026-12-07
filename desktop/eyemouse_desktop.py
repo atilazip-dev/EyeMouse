@@ -41,6 +41,27 @@ def fit(pairs):
         raise ValueError("Movimento ocular insuficiente")
     return c
 
+def fit_centered(pairs):
+    """Affine mapping anchored to the observed center, learning camera offset
+    and cross-axis coupling for the current session."""
+    if len(pairs)<3 or pairs[0][1]!=(.5,.5):
+        raise ValueError("Referência central ausente")
+    center=pairs[0][0]
+    rows=[(p[0]-center[0],p[1]-center[1]) for p,t in pairs[1:]]
+    xx=sum(x*x for x,y in rows);xy=sum(x*y for x,y in rows);yy=sum(y*y for x,y in rows)
+    det=xx*yy-xy*xy
+    if det<=1e-10 or det<=1e-5*xx*yy:
+        raise ValueError("Movimento ocular insuficiente em dois eixos")
+    model=[]
+    for k in range(2):
+        xt=sum(x*(t[k]-.5) for (x,y),(p,t) in zip(rows,pairs[1:]))
+        yt=sum(y*(t[k]-.5) for (x,y),(p,t) in zip(rows,pairs[1:]))
+        a=(yy*xt-xy*yt)/det;b=(xx*yt-xy*xt)/det
+        model.append([.5-a*center[0]-b*center[1],a,b])
+    if any(not math.isfinite(x) for row in model for x in row) or any(math.hypot(*row[1:])>=200 for row in model):
+        raise ValueError("Movimento ocular insuficiente")
+    return model
+
 def project(model,p):
     return tuple(c[0]+c[1]*p[0]+c[2]*p[1] for c in model)
 
@@ -118,32 +139,46 @@ class Receiver:
         self.thread.join(timeout=1.5)
 
 class Calibration:
+    CENTER_DELAY=3.0
+    TARGET_DELAY=.65
+    COLLECT_TIME=1.15
     def __init__(self):
         self.pairs=[];self.samples=[];self.since=None;self.last_sample=None
         self.model=None;self.result=None;self.failure=None
     @property
     def target(self):
         return TARGETS[len(self.pairs)] if len(self.pairs)<len(TARGETS) and not self.failure else None
+    @property
+    def delay(self):
+        return self.CENTER_DELAY if not self.pairs else self.TARGET_DELAY
+    @property
+    def countdown(self):
+        if self.since is None:return math.ceil(self.delay)
+        return max(0,math.ceil(self.delay-(self.last_sample-self.since)))
+    @property
+    def progress(self):
+        if self.since is None:return 0.
+        return max(0.,min(1.,(self.last_sample-self.since-self.delay)/self.COLLECT_TIME))
     def interrupt(self):
         self.samples=[];self.since=None;self.last_sample=None
     def feed(self,p,now):
         if self.target is None:return
-        if p is None:self.interrupt();return
+        if p is None or not all(math.isfinite(v) for v in p):self.interrupt();return
         if self.last_sample is not None and (now<=self.last_sample or now-self.last_sample>.35):
             self.interrupt()
         self.last_sample=now
         if self.since is None:self.since=now
         elapsed=now-self.since
-        if elapsed>=.65:self.samples.append(p)
-        if elapsed>8:
+        if elapsed>=self.delay:self.samples.append(p)
+        if elapsed>self.delay+7:
             self.failure="Poucas amostras; tente novamente.";return
-        if elapsed<1.8 or len(self.samples)<8:return
+        if elapsed<self.delay+self.COLLECT_TIME or len(self.samples)<8:return
         m=tuple(statistics.median(q[i] for q in self.samples) for i in range(2))
         if statistics.median(math.dist(m,q) for q in self.samples)>.025:
             self.interrupt();return
         self.pairs.append((m,self.target));self.interrupt()
         if len(self.pairs)==len(TRAIN):
-            try:self.model=fit(self.pairs)
+            try:self.model=fit_centered(self.pairs)
             except ValueError as e:self.failure=str(e)
         if len(self.pairs)==len(TARGETS):
             self.result=quality(self.model,self.pairs[len(TRAIN):])
@@ -368,7 +403,7 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.6 — Controle de imagem",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.7 — Calibração central",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
     if preview_only:
         tk.Label(home,text="Wayland — laboratório visual: sem controle do mouse global. Esc ou F8 na janela para sair.",wraplength=630,fg="#805000").pack(pady=6)
@@ -547,9 +582,15 @@ def main():
     def start_calibration():
         nonlocal calibration,calibrating,active,model,session,lastseq,calibration_result
         connected,frame=snapshot()
-        if not connected or frame[3] is None or time.monotonic()-frame[2]>.35:
-            status.set("Aguarde o enquadramento automático ficar verde." if source.get()=="Webcam do PC" else "Alinhe o rosto na câmera e aguarde a conexão.");return
-        mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=-1
+        local=source.get()=="Webcam do PC" and camera is not None
+        if not connected or (not local and not fresh_sample(connected,frame,time.monotonic())):
+            status.set("Inicie a câmera e aguarde a conexão.");return
+        # Relearn comfortable head pose with the central target already on screen.
+        # Invalidate previous session and never reuse the previous gaze model.
+        if local:
+            camera.reanchor()
+            connected,frame=snapshot()
+        mouse.interrupt();filt.reset();calibration=Calibration();calibrating=True;active=False;model=None;calibration_result=None;session=frame[0];lastseq=frame[1]
         shell.pack_forget();root.geometry("+0+0");root.attributes("-fullscreen",True)
         canvas.pack(fill="both",expand=True);root.focus_force()
     def enable():
@@ -635,9 +676,18 @@ def main():
             else:
                 draw_floating(w,h,target)
                 x,y=target[0]*w,target[1]*h
-                canvas.create_oval(x-12,y-12,x+12,y+12,fill="#ffe05d",outline="")
-                canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
-                canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else (camera.display()[0].split(" | ")[0] if source.get()=="Webcam do PC" and camera else "alinhe o rosto na câmera")),fill="white",font=("Segoe UI",14))
+                center=not calibration.pairs
+                radius=24 if center else 14
+                canvas.create_oval(x-radius,y-radius,x+radius,y+radius,fill="#ffe05d" if valid else "#ffac59",outline="")
+                if center and calibration.countdown:
+                    canvas.create_text(x,y,text=str(calibration.countdown),fill="#101923",font=("Segoe UI",20,"bold"))
+                else:
+                    canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
+                canvas.create_arc(x-radius-7,y-radius-7,x+radius+7,y+radius+7,
+                                  start=90,extent=-359.9*calibration.progress,style="arc",outline="#55df98",width=4)
+                hint=("Olhe para o centro — mantenha a postura natural" if center else "Olhe para o ponto amarelo") if valid else "Olhe para o alvo; aguardando olhos válidos"
+                if valid and not calibration.countdown:hint="Registrando o centro" if center else "Registrando alvo"
+                canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+hint,fill="white",font=("Segoe UI",14))
         elif active and preview_only:
             canvas.delete("all")
             w,h=canvas.winfo_width(),canvas.winfo_height()
