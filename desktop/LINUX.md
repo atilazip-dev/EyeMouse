@@ -1,6 +1,6 @@
-# EyeMouse Linux 0.7.1 — Átila Haber, desenvolvedor
+# EyeMouse Linux 0.7.2 — Átila Haber, desenvolvedor
 
-Protótipo x86-64 para Ubuntu 22.04/24.04 ou distribuições compatíveis, Python 3.10–3.12, sessão Xorg, monitor único. Não é uma versão Windows executada pelo WSL. O suporte Wayland não foi implementado. O modo Linux controla somente ponteiro; cliques físicos e seleção por software assistivo externo permanecem disponíveis. Sem ADB, servidor de rede ou celular nesta modalidade.
+Protótipo x86-64 para Ubuntu 22.04/24.04 ou distribuições compatíveis, Python 3.10–3.12, sessão Xorg, monitor único. Não é uma versão Windows executada pelo WSL. Wayland: laboratório visual disponível, sem injeção de ponteiro global. A calibração e o cursor de teste funcionam dentro da janela; Esc/F8 locais interrompem. O controle global continua exclusivo de Xorg. O modo Linux controla somente ponteiro; cliques físicos e seleção por software assistivo externo permanecem disponíveis. Sem ADB, servidor de rede ou celular nesta modalidade.
 
 ## Preparar e identificar as câmeras
 
@@ -13,7 +13,7 @@ ls -l /dev/v4l/by-id/
 echo "$XDG_SESSION_TYPE"
 ```
 
-Selecione Ubuntu on Xorg na engrenagem da tela de login, se disponível. Não execute o EyeMouse como root. Se houver erro de permissão na câmera, verifique permissões/ACL do dispositivo; não aplique chmod 777.
+Se a sessão for Wayland, mantenha-a: a aplicação inicia automaticamente em modo laboratório visual. Para controle global Xorg, selecione Ubuntu on Xorg somente se disponível. Não execute o EyeMouse como root. Se houver erro de permissão na câmera, verifique permissões/ACL do dispositivo; não aplique chmod 777.
 
 A Orbbec Astra Pro original oferece RGB por UVC/V4L2 e profundidade por OpenNI2. RGB é suficiente para este protótipo. A Anker 2K usa a interface de vídeo padrão se identificada pelo V4L2. O modelo exato ainda não foi confirmado. Não instale firmware nem driver proprietário de profundidade apenas para testar RGB.
 
@@ -23,6 +23,15 @@ v4l2-ctl -d /dev/video1 --list-formats-ext
 ```
 
 Use os nós corretos listados para cada câmera; dispositivos podem expor mais de um nó. Não presuma que /dev/video0 é a Orbbec. 
+
+## Python 3.14 (Ubuntu 26.04)
+
+O runtime fixado necessita Python 3.10–3.12. Não altere o Python do sistema. Instale o uv pelo site oficial https://docs.astral.sh/uv/getting-started/installation/ e execute:
+
+```bash
+uv python install 3.12
+PYTHON="$(uv python find --managed-python 3.12)" bash install-linux.sh
+```
 
 ## Instalar o aplicativo
 
@@ -37,7 +46,7 @@ A instalação baixa dependências fixadas em ambiente virtual local e o modelo 
 
 ## Teste de ambas as câmeras
 
-Escolha o dispositivo no seletor, V4L2 e inicialmente 1280 × 720 para a Astra Pro; para a Anker compare 1280 × 720 e 2560 × 1440 se suportado. Inicie a prévia; registre a resolução efetiva e a largura mínima dos olhos em pixels, amostras processadas/s, tempo de análise e erros RMS/pior erro da calibração. Mantenha iluminação e distância comparáveis. Use somente ponteiro e perfil Estável. Calibre no monitor com 17 alvos. F8 interrompe o controle e restaura a janela. Desligar webcam encerra a captura. A prévia é desativada durante o controle. Perda de rastreamento interrompe movimentos. Não é validação clínica.
+Escolha o dispositivo no seletor, V4L2 e inicialmente 1280 × 720 para a Astra Pro; para a Anker compare 1280 × 720 e 2560 × 1440 se suportado. Inicie a prévia; registre a resolução efetiva e a largura mínima dos olhos em pixels, amostras processadas/s, tempo de análise e erros RMS/pior erro da calibração. Mantenha iluminação e distância comparáveis. Use somente ponteiro e perfil Estável. Calibre no monitor com 17 alvos. No Wayland, use Testar ponteiro visual; o ponto amarelo é desenhado somente dentro da janela de teste. Esc/F8 com foco nessa janela interrompem. No Xorg, F8 global interrompe o controle e restaura a janela. Desligar webcam encerra a captura. A prévia é desativada durante o controle. Perda de rastreamento interrompe movimentos. Não é validação clínica.
 
 ## Próxima etapa de pesquisa: profundidade
 

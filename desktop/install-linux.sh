@@ -8,7 +8,16 @@ if [[ "$(id -u)" == 0 ]]; then
     echo "Execute como usuário normal, sem sudo." >&2; exit 1
 fi
 python="${PYTHON:-python3}"
-"$python" -c 'import sys; assert (3,10)<=sys.version_info[:2]<=(3,12), "Use Python 3.10, 3.11 ou 3.12"; import tkinter'
+if ! "$python" -c 'import sys; assert (3,10)<=sys.version_info[:2]<=(3,12); import tkinter' 2>/dev/null; then
+    if command -v uv >/dev/null && [[ -z "${PYTHON:-}" ]]; then
+        uv python install 3.12
+        python="$(uv python find --managed-python 3.12)"
+    else
+        echo "Python 3.10–3.12 com Tkinter necessário. Instale uv e execute uv python install 3.12, depois PYTHON=\"$(command -v python3.12 || true)\" bash install-linux.sh ou use PYTHON=\"\$(uv python find --managed-python 3.12)\" bash install-linux.sh." >&2
+        exit 1
+    fi
+fi
+"$python" -c 'import sys, tkinter; assert (3,10)<=sys.version_info[:2]<=(3,12); print("Python",sys.version.split()[0],"Tkinter OK")'
 "$python" -m venv .venv
 .venv/bin/python -m pip install -r requirements-linux.txt
 if [[ ! -f face_landmarker.task ]]; then

@@ -329,9 +329,13 @@ def main():
     if sys.platform not in ("win32","linux"):
         raise SystemExit("Sistema operacional não suportado.")
     linux=sys.platform=="linux"
+    import os
+    preview_only=linux and ("--preview-only" in sys.argv or os.environ.get("XDG_SESSION_TYPE","").lower()=="wayland" or bool(os.environ.get("WAYLAND_DISPLAY")))
     import tkinter as tk
     from tkinter import ttk
-    if linux:
+    if preview_only:
+        user32=None
+    elif linux:
         from linux_pointer import X11Pointer
         try:user32=X11Pointer()
         except Exception as e:raise SystemExit("EyeMouse Linux: "+str(e))
@@ -341,8 +345,8 @@ def main():
         except (AttributeError,OSError):
             try:user32.SetProcessDPIAware()
             except (AttributeError,OSError):pass
-    width,height=user32.GetSystemMetrics(0),user32.GetSystemMetrics(1)
     root=tk.Tk();root.title("EyeMouse Desktop — Átila Haber")
+    width,height=(root.winfo_screenwidth(),root.winfo_screenheight()) if preview_only else (user32.GetSystemMetrics(0),user32.GetSystemMetrics(1))
     root.geometry(f"740x{min(780,max(480,height-110))}+20+20")
     root.minsize(600,440)
     class LocalOnly:
@@ -364,8 +368,10 @@ def main():
     window=scroll.create_window((0,0),window=home,anchor="nw")
     home.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
     scroll.bind("<Configure>",lambda e:scroll.itemconfigure(window,width=e.width))
-    tk.Label(home,text="EyeMouse Desktop 0.7.1 — Webcam",font=("Segoe UI",20,"bold")).pack()
+    tk.Label(home,text="EyeMouse Desktop 0.7.2 — Webcam",font=("Segoe UI",20,"bold")).pack()
     tk.Label(home,text="Átila Haber — Desenvolvedor",font=("Segoe UI",10)).pack()
+    if preview_only:
+        tk.Label(home,text="Wayland — laboratório visual: sem controle do mouse global. Esc ou F8 na janela para sair.",wraplength=630,fg="#805000").pack(pady=6)
     camera=None
     source=tk.StringVar(value="Webcam do PC" if linux else "Celular USB / Bluetooth")
     cam_index=tk.StringVar(value="0")
@@ -526,10 +532,15 @@ def main():
             status.set("Precisão insuficiente para cliques oculares. Use somente ponteiro ou recalibre.");return
         mouse=MinimalMouse(mode,float(dwell_time.get()))
         filt=CursorFilter(profiles[stability.get()]);lastseq=frame[1];active=True
-        status.set("Mouse minimalista ativo. F8 para parar.")
-        root.iconify()
+        if preview_only:
+            status.set("Laboratório visual ativo — sem injeção de mouse.")
+            shell.pack_forget();root.attributes("-fullscreen",True)
+            canvas.pack(fill="both",expand=True);root.focus_force()
+        else:
+            status.set("Mouse minimalista ativo. F8 para parar.")
+            root.iconify()
     tk.Button(home,text="1. Calibrar no monitor",command=start_calibration).pack(pady=3)
-    tk.Button(home,text="2. Iniciar mouse minimalista",command=enable).pack(pady=3)
+    tk.Button(home,text="2. Testar ponteiro visual" if preview_only else "2. Iniciar mouse minimalista",command=enable).pack(pady=3)
     tk.Button(home,text="Parar (F8)",command=stop).pack(pady=3)
     root.bind("<Escape>",lambda _:stop());root.bind("<F8>",lambda _:stop())
     last_preview=None
@@ -542,7 +553,7 @@ def main():
             while bt_events:
                 generation,msg=bt_events.pop(0)
                 if generation==bt_generation:bt_status.set(msg)
-        if user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
+        if not preview_only and user32.GetAsyncKeyState(0x77)&0x8000 and (active or calibrating):stop()
         if source.get()=="Webcam do PC" and camera:
             camera.preview_enabled=not active and not calibrating
             message,preview=camera.display()
@@ -566,12 +577,31 @@ def main():
                 else:
                     model=calibration.model;calibration_result=calibration.result
                     rms,worst=calibration.result
-                    status.set(f"Calibrado: RMS {rms*100:.1f}% | pior {worst*100:.1f}%. Clique em iniciar cursor.")
+                    status.set(f"Calibrado: RMS {rms*100:.1f}% | pior {worst*100:.1f}%. "+("Inicie o teste visual." if preview_only else "Clique em iniciar cursor."))
             else:
                 x,y=target[0]*w,target[1]*h
                 canvas.create_oval(x-12,y-12,x+12,y+12,fill="#ffe05d",outline="")
                 canvas.create_oval(x-3,y-3,x+3,y+3,fill="#101923",outline="")
                 canvas.create_text(w/2,h*.96,text=f"Alvo {len(calibration.pairs)+1}/{len(TARGETS)} — "+("olhe para o ponto amarelo" if valid else (camera.display()[0].split(" | ")[0] if source.get()=="Webcam do PC" and camera else "alinhe o rosto na câmera")),fill="white",font=("Segoe UI",14))
+        elif active and preview_only:
+            canvas.delete("all")
+            w,h=canvas.winfo_width(),canvas.winfo_height()
+            for tx,ty in TARGETS:
+                x,y=tx*w,ty*h
+                canvas.create_oval(x-8,y-8,x+8,y+8,outline="#9fb4c3",width=2)
+            canvas.create_text(w/2,h*.96,text="Laboratório visual — Esc/F8 para parar • "+("olhe os pontos" if valid else "rastreamento perdido"),fill="white",font=("Segoe UI",14))
+            if not valid:
+                filt.reset()
+            elif seq!=lastseq or filt.p is not None:
+                q=project(model,p)
+                if all(math.isfinite(v) and -.20<=v<=1.20 for v in q):
+                    if seq!=lastseq:
+                        lastseq=seq;filt.update(q,received)
+                    if filt.p is not None:
+                        x,y=filt.p[0]*w,filt.p[1]*h
+                        canvas.create_oval(x-12,y-12,x+12,y+12,outline="#ffe05d",width=3)
+                        canvas.create_oval(x-3,y-3,x+3,y+3,fill="#ffe05d",outline="")
+                else:filt.reset()
         elif active:
             if not valid:
                 filt.reset();mouse.interrupt();status.set("Rastreamento pausado — alinhe o rosto na câmera. F8 para parar.")
@@ -601,10 +631,12 @@ def main():
         stop();disconnect_bt();
         if camera:camera.close()
         receiver.close()
-        if linux:user32.close()
+        if linux and user32 is not None:user32.close()
         root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
-    root.after(20,tick);root.mainloop()
+    root.after(20,tick)
+    if "--ui-smoke" in sys.argv and preview_only:root.after(300,close)
+    root.mainloop()
 
 if __name__=="__main__":
     if "--camera-smoke" in sys.argv:

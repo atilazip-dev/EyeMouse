@@ -28,13 +28,17 @@ jobs:
         run: |
           cd desktop
           xvfb-run -a -s '-screen 0 1280x800x24' .venv/bin/python -c 'from linux_pointer import X11Pointer; p=X11Pointer(); assert p.SetCursorPos(200,150); q=p.root.query_pointer(); assert (q.root_x,q.root_y)==(200,150); assert not p.SetCursorPos(-1,0); p.GetAsyncKeyState(0x77); p.close()'
+      - name: Preview-only UI startup on virtual X11 display
+        run: |
+          cd desktop
+          xvfb-run -a -s '-screen 0 1280x800x24' .venv/bin/python eyemouse_desktop.py --preview-only --ui-smoke
       - name: Package Linux source installer
         run: |
           mkdir -p EyeMouse-Linux
           cp desktop/*.py desktop/requirements-linux.txt desktop/install-linux.sh desktop/run-linux.sh desktop/LINUX.md EyeMouse-Linux/
-          tar -czf EyeMouse-Linux-0.7.1.tar.gz EyeMouse-Linux
+          tar -czf EyeMouse-Linux-0.7.2.tar.gz EyeMouse-Linux
       - uses: actions/upload-artifact@v4
         with:
           name: EyeMouse-Linux-source
-          path: EyeMouse-Linux-0.7.1.tar.gz
+          path: EyeMouse-Linux-0.7.2.tar.gz
           if-no-files-found: error
